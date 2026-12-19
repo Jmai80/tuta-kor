@@ -11,12 +11,11 @@
     font-family: "Trebuchet MS", "Arial Rounded MT Bold", system-ui, sans-serif; color: #3b2c4a; }
   canvas { display: block; width: 100vw; height: 100vh; }
 
-  #hud { position: fixed; top: 14px; left: 50%; transform: translateX(-50%);
-    display: flex; gap: 12px; pointer-events: none; }
-  .spelare { display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,.88);
+  #hud { position: fixed; inset: 0; pointer-events: none; }
+  .spelare { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,.88);
     border-radius: 999px; padding: 6px 16px 6px 6px; font-size: 26px; font-weight: bold;
     box-shadow: 0 4px 0 rgba(0,0,0,.12); transition: opacity .3s; }
-  .spelare.borta { opacity: .45; }
+  .spelare .varv { margin-left: 8px; }
   .spelare .prick { width: 36px; height: 36px; border-radius: 50%; border: 3px solid #fff;
     box-shadow: 0 0 0 2px rgba(0,0,0,.15); }
 
@@ -61,6 +60,6 @@
 </div>
 <script src="lib/peerjs.min.js"></script>
 <script src="lib/qrcode.js"></script>
-<script src="spel.js"></script>
+<script type="module" src="spel.js"></script>
 </body>
 </html>

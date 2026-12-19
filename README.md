@@ -1,7 +1,8 @@
 # Tuta & Kör 🚗💨
 
-Ett gulligt racingspel för små barn. Den stora skärmen (dator eller TV) visar banan,
-och varje mobil eller iPad blir en ratt med en jättestor **TUTA!**-knapp.
+Ett gulligt 3D-racingspel för små barn. Den stora skärmen (dator eller TV) visar banan
+med kameran bakom bilen, och varje mobil eller iPad blir en ratt med en jättestor **TUTA!**-knapp.
+Flera spelare får delad skärm.
 
 - Bilen kör av sig själv, man lutar bara mobilen för att svänga
 - Samla stjärnor, krocka mjukt med träd och kompisar, ingen kan förlora
@@ -24,9 +25,9 @@ Mobilen och den stora skärmen pratar direkt med varandra via WebRTC
 
 | Fil | Vad |
 |---|---|
-| `index.html`, `spel.js` | Spelskärmen: bana, bilar, stjärnor, ljud |
+| `index.html`, `spel.js` | Spelskärmen i 3D (Three.js): bana, djurbilar, stjärnor, varv, delad skärm, ljud |
 | `kontroll.html`, `kontroll.js` | Kontrollen på mobilen: lutning, tuta, pilknappar som reserv |
-| `lib/` | PeerJS och QR-kodsgenerator (MIT-licens) |
+| `lib/` | Three.js, PeerJS och QR-kodsgenerator (MIT-licens) |
 
 ## Köra lokalt
 

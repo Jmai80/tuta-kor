@@ -116,7 +116,7 @@ function anslut() {
 // skicka styrningen ca 30 gånger i sekunden
 setInterval(() => {
   styr = beraknaStyr();
-  $('ansikte').style.transform = `rotate(${styr * 35}deg)`;
+  $("ansikte").style.transform = `rotate(${styr * 70}deg)`;
   const nu = performance.now();
   if (Math.abs(styr - senastSkickat) > 0.02 || nu - senastSkickTid > 300) {
     skicka({ t: 's', v: Math.round(styr * 100) / 100 });

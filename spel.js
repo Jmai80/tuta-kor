@@ -1,11 +1,13 @@
-// Tuta & Kör – spelskärmen (körs på datorn/TV:n)
+// Tuta & Kör – spelskärmen i 3D (körs på datorn/TV:n)
+// Varje spelare får en kamera bakom sin bil. Flera spelare = delad skärm.
 // Telefonerna ansluter via PeerJS (WebRTC) och skickar styrning + tut.
-'use strict';
+import * as THREE from './lib/three.module.js';
 
 const PREFIX = 'tuta-kor-v1-';
-const W = 1600, H = 900;                     // spelvärldens storlek
-const BANA = { cx: 800, cy: 480, rx: 610, ry: 300, bredd: 140 };
 const MAX_SPELARE = 4;
+const BANBREDD = 15;
+const VARLD = { x: 125, z: 92 };          // halva världens storlek
+const BIL_R = 2.1;
 
 const DJUR = [
   { typ: 'nyckelpiga', namn: 'Nyckelpigan', farg: '#ef476f', tut: 520 },
@@ -15,110 +17,307 @@ const DJUR = [
 ];
 
 // ---------- Hjälpfunktioner ----------
-let fro = 7;
+let fro = 11;
 function slump() { fro = (fro * 16807) % 2147483647; return (fro - 1) / 2147483646; }
 const klamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const ritaRundRekt = (c, x, y, w, h, r) => { c.beginPath(); c.roundRect(x, y, w, h, r); };
+const mjuk = (dt, hastighet) => 1 - Math.exp(-dt * hastighet);
 
-function avstandTillBana(x, y) {
-  const dx = (x - BANA.cx) / BANA.rx, dy = (y - BANA.cy) / BANA.ry;
-  const r = Math.hypot(dx, dy) || 0.0001;
-  const lokalR = Math.hypot(x - BANA.cx, y - BANA.cy) / r;
-  return Math.abs(r - 1) * lokalR;
-}
-function punktPaBana(t) {
-  return { x: BANA.cx + BANA.rx * Math.cos(t), y: BANA.cy + BANA.ry * Math.sin(t) };
-}
-
-// ---------- Värld: hinder och dekor ----------
-const hinder = [];   // cirklar som bilarna studsar mot
-const dekor = [];
-(function byggVarld() {
-  hinder.push({ x: 800, y: 480, r: 120, typ: 'damm' });
-  const trad = [[560, 470], [1050, 430], [700, 360], [930, 600], [170, 120], [1450, 110],
-                [120, 820], [1500, 830], [1540, 470], [60, 470]];
-  for (const [x, y] of trad) hinder.push({ x, y, r: 38, typ: 'trad' });
-  for (let i = 0; i < 140; i++) {
-    const x = slump() * W, y = slump() * H;
-    if (avstandTillBana(x, y) < BANA.bredd / 2 + 12) continue;
-    if (hinder.some(h => Math.hypot(h.x - x, h.y - y) < h.r + 14)) continue;
-    dekor.push({ x, y, farg: ['#fff', '#ffd6e8', '#ffe066', '#c8b6ff'][Math.floor(slump() * 4)], s: 4 + slump() * 4 });
-  }
-})();
-
-const moln = Array.from({ length: 5 }, (_, i) => ({ x: i * 380, y: 60 + slump() * 760, s: 0.7 + slump() * 0.7, v: 12 + slump() * 14 }));
-
-// ---------- Canvas ----------
+// ---------- Renderare och scen ----------
 const canvas = document.getElementById('spel');
-const ctx = canvas.getContext('2d');
-let skala = 1, offX = 0, offY = 0, dpr = 1;
-let bakgrund = null;
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.shadowMap.autoUpdate = false;
+renderer.setScissorTest(true);
 
-function anpassaStorlek() {
-  dpr = window.devicePixelRatio || 1;
-  canvas.width = Math.round(innerWidth * dpr);
-  canvas.height = Math.round(innerHeight * dpr);
-  skala = Math.min(innerWidth / W, innerHeight / H);
-  offX = (innerWidth - W * skala) / 2;
-  offY = (innerHeight - H * skala) / 2;
-  ritaBakgrund();
+const scen = new THREE.Scene();
+const HIMMEL = new THREE.Color('#a8dcff');
+scen.background = HIMMEL;
+scen.fog = new THREE.Fog(HIMMEL, 120, 290);
+
+scen.add(new THREE.HemisphereLight('#ffffff', '#7fbf6a', 1.6));
+const sol = new THREE.DirectionalLight('#fff6e0', 2.2);
+sol.position.set(60, 110, 40);
+sol.castShadow = true;
+sol.shadow.mapSize.set(4096, 4096);
+Object.assign(sol.shadow.camera, { left: -140, right: 140, top: 110, bottom: -110, near: 10, far: 300 });
+sol.shadow.bias = -0.0005;
+sol.shadow.normalBias = 0.05;
+scen.add(sol);
+
+// tecknad "toon"-look med tre nyanser
+const tonKarta = new THREE.DataTexture(new Uint8Array([90, 90, 90, 255, 180, 180, 180, 255, 255, 255, 255, 255]), 3, 1, THREE.RGBAFormat);
+tonKarta.minFilter = tonKarta.magFilter = THREE.NearestFilter; tonKarta.needsUpdate = true;
+const materialCache = new Map();
+function toon(farg) {
+  if (!materialCache.has(farg)) materialCache.set(farg, new THREE.MeshToonMaterial({ color: farg, gradientMap: tonKarta }));
+  return materialCache.get(farg);
+}
+function mesh(geo, farg, skugga = true) {
+  const m = new THREE.Mesh(geo, typeof farg === 'string' ? toon(farg) : farg);
+  m.castShadow = skugga; m.receiveShadow = skugga;
+  return m;
 }
 
-function ritaBakgrund() {
-  const s = skala * dpr;
-  bakgrund = document.createElement('canvas');
-  bakgrund.width = Math.ceil(W * s); bakgrund.height = Math.ceil(H * s);
-  const c = bakgrund.getContext('2d');
-  c.scale(s, s);
+// ---------- Banan ----------
+const kontrollPunkter = [[-72, 4], [-66, -34], [-30, -50], [5, -34], [40, -56], [82, -40], [94, 4], [70, 44], [28, 36], [-8, 52], [-48, 48]];
+const kurva = new THREE.CatmullRomCurve3(kontrollPunkter.map(([x, z]) => new THREE.Vector3(x, 0, z)), true, 'centripetal');
+const N = 700;
+const banPunkter = kurva.getSpacedPoints(N).slice(0, N).map(p => ({ x: p.x, z: p.z }));
+const banRiktning = banPunkter.map((p, i) => {
+  const q = banPunkter[(i + 1) % N], o = banPunkter[(i - 1 + N) % N];
+  const dx = q.x - o.x, dz = q.z - o.z, l = Math.hypot(dx, dz);
+  return { x: dx / l, z: dz / l };
+});
+const H = BANBREDD / 2;
 
-  const g = c.createRadialGradient(W / 2, H / 2, 100, W / 2, H / 2, 950);
-  g.addColorStop(0, '#9be38f'); g.addColorStop(1, '#6fc067');
-  c.fillStyle = g; c.fillRect(0, 0, W, H);
-
-  // gräsfläckar
-  fro = 99;
-  c.fillStyle = 'rgba(255,255,255,0.07)';
-  for (let i = 0; i < 60; i++) { c.beginPath(); c.ellipse(slump() * W, slump() * H, 30 + slump() * 60, 14 + slump() * 20, 0, 0, Math.PI * 2); c.fill(); }
-
-  // banan
-  c.lineWidth = BANA.bredd + 16; c.strokeStyle = '#e9c98f';
-  c.beginPath(); c.ellipse(BANA.cx, BANA.cy, BANA.rx, BANA.ry, 0, 0, Math.PI * 2); c.stroke();
-  c.lineWidth = BANA.bredd; c.strokeStyle = '#fbe7c2'; c.stroke();
-  c.lineWidth = 6; c.strokeStyle = '#ffffff'; c.setLineDash([26, 22]); c.stroke(); c.setLineDash([]);
-
-  // start/mål-linje (rutig) längst ner på banan
-  const sy = BANA.cy + BANA.ry - BANA.bredd / 2;
-  for (let i = 0; i < 7; i++) for (let j = 0; j < 2; j++) {
-    c.fillStyle = (i + j) % 2 ? '#3b2c4a' : '#fff';
-    c.fillRect(BANA.cx - 20 + j * 20, sy + i * 20, 20, 20);
+function narmasteBanPunkt(x, z) {
+  let bast = 0, bastD = Infinity;
+  for (let i = 0; i < N; i += 2) {
+    const d = (banPunkter[i].x - x) ** 2 + (banPunkter[i].z - z) ** 2;
+    if (d < bastD) { bastD = d; bast = i; }
   }
+  return { index: bast, avstand: Math.sqrt(bastD) };
+}
 
-  // blommor
-  for (const d of dekor) {
-    c.fillStyle = d.farg;
-    for (let k = 0; k < 5; k++) { const a = k * 1.2566; c.beginPath(); c.arc(d.x + Math.cos(a) * d.s, d.y + Math.sin(a) * d.s, d.s * 0.7, 0, 7); c.fill(); }
-    c.fillStyle = '#ffb703'; c.beginPath(); c.arc(d.x, d.y, d.s * 0.6, 0, 7); c.fill();
-  }
-
-  // hinder
-  for (const h of hinder) {
-    if (h.typ === 'damm') {
-      c.fillStyle = '#5bb6e8'; c.beginPath(); c.arc(h.x, h.y, h.r + 8, 0, 7); c.fill();
-      c.fillStyle = '#8fd8ff'; c.beginPath(); c.arc(h.x, h.y, h.r, 0, 7); c.fill();
-      c.strokeStyle = 'rgba(255,255,255,.7)'; c.lineWidth = 4;
-      for (const [dx, dy, rr] of [[-30, -20, 22], [35, 25, 16], [10, -55, 12]]) { c.beginPath(); c.arc(h.x + dx, h.y + dy, rr, 3.6, 5.8); c.stroke(); }
-      // näckros
-      c.fillStyle = '#4caf50'; c.beginPath(); c.arc(h.x + 45, h.y - 40, 16, 0.4, 6); c.lineTo(h.x + 45, h.y - 40); c.fill();
-      c.fillStyle = '#ffafcc'; c.beginPath(); c.arc(h.x + 48, h.y - 42, 6, 0, 7); c.fill();
-    } else {
-      c.fillStyle = 'rgba(0,0,0,0.15)'; c.beginPath(); c.ellipse(h.x + 8, h.y + 12, h.r, h.r * 0.8, 0, 0, 7); c.fill();
-      c.fillStyle = '#2f9e44'; c.beginPath(); c.arc(h.x, h.y, h.r, 0, 7); c.fill();
-      c.fillStyle = '#51cf66';
-      for (const [dx, dy, rr] of [[-10, -10, 20], [12, -4, 16], [-2, 12, 15]]) { c.beginPath(); c.arc(h.x + dx, h.y + dy, rr, 0, 7); c.fill(); }
-      c.fillStyle = '#ff6b6b';
-      for (const [dx, dy] of [[-14, 4], [10, -16], [16, 14]]) { c.beginPath(); c.arc(h.x + dx, h.y + dy, 4, 0, 7); c.fill(); }
+// ett färgat band längs banan, mellan två avstånd från mittlinjen
+function byggBand(inre, yttre, y, fargFn) {
+  const pos = [], farg = [], c = new THREE.Color();
+  for (let i = 0; i < N; i++) {
+    const fargen = fargFn(i);
+    if (!fargen) continue;
+    c.set(fargen);
+    const pts = [];
+    for (const k of [i, (i + 1) % N]) {
+      const p = banPunkter[k], r = banRiktning[k], nx = -r.z, nz = r.x;
+      pts.push([p.x + nx * inre, p.z + nz * inre], [p.x + nx * yttre, p.z + nz * yttre]);
     }
+    const [a, b, cc, d] = pts;
+    for (const v of [a, cc, b, b, cc, d]) { pos.push(v[0], y, v[1]); farg.push(c.r, c.g, c.b); }
   }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(farg, 3));
+  geo.computeVertexNormals();
+  const m = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+  m.receiveShadow = true;
+  scen.add(m);
+}
+
+const mark = new THREE.Mesh(new THREE.PlaneGeometry(700, 700), new THREE.MeshLambertMaterial({ color: '#8fdc7c' }));
+mark.rotation.x = -Math.PI / 2; mark.receiveShadow = true; scen.add(mark);
+
+byggBand(-H, H, 0.03, () => '#ffe4b5');                                                   // vägen
+byggBand(H, H + 1.6, 0.05, i => (Math.floor(i / 6) % 2 ? '#ff7aa2' : '#ffffff'));        // kantsten
+byggBand(-H - 1.6, -H, 0.05, i => (Math.floor(i / 6) % 2 ? '#ff7aa2' : '#ffffff'));
+byggBand(-0.3, 0.3, 0.06, i => (Math.floor(i / 8) % 2 ? null : '#ffffff'));               // mittlinje
+
+// start/mål: rutig linje och en portal
+{
+  const p = banPunkter[0], r = banRiktning[0], nx = -r.z, nz = r.x, rutor = 8, s = BANBREDD / rutor;
+  for (let rad = 0; rad < 2; rad++) for (let k = 0; k < rutor; k++) {
+    const ruta = new THREE.Mesh(new THREE.PlaneGeometry(s, s), new THREE.MeshLambertMaterial({ color: (k + rad) % 2 ? '#3b2c4a' : '#ffffff' }));
+    ruta.rotation.x = -Math.PI / 2;
+    ruta.rotation.z = -Math.atan2(r.z, r.x);
+    const off = -H + s / 2 + k * s, fram = (rad - 0.5) * s;
+    ruta.position.set(p.x + nx * off + r.x * fram, 0.08, p.z + nz * off + r.z * fram);
+    ruta.receiveShadow = true; scen.add(ruta);
+  }
+  const stolpe = new THREE.CylinderGeometry(0.5, 0.5, 9, 10);
+  for (const sida of [-1, 1]) {
+    const st = mesh(stolpe, '#ffffff'); st.position.set(p.x + nx * (H + 2.5) * sida, 4.5, p.z + nz * (H + 2.5) * sida); scen.add(st);
+  }
+  const skylt = mesh(new THREE.BoxGeometry(BANBREDD + 6, 2.4, 0.6), '#ef476f');
+  skylt.position.set(p.x, 9, p.z);
+  skylt.lookAt(p.x + r.x, 9, p.z + r.z); scen.add(skylt);
+}
+
+// ---------- Dekor: damm, träd, blommor, buskar, kullar, moln ----------
+const hinder = [];
+function fritt(x, z, marginal) {
+  if (Math.abs(x) > VARLD.x - 6 || Math.abs(z) > VARLD.z - 6) return false;
+  if (narmasteBanPunkt(x, z).avstand < H + marginal) return false;
+  return !hinder.some(h => Math.hypot(h.x - x, h.z - z) < h.r + marginal);
+}
+
+const DAMM = { x: 10, z: 2, r: 13 };
+let anka;
+{
+  const damm = new THREE.Mesh(new THREE.CircleGeometry(DAMM.r, 40), new THREE.MeshLambertMaterial({ color: '#6cc8f5' }));
+  damm.rotation.x = -Math.PI / 2; damm.position.set(DAMM.x, 0.1, DAMM.z); damm.receiveShadow = true; scen.add(damm);
+  const strand = new THREE.Mesh(new THREE.RingGeometry(DAMM.r, DAMM.r + 2, 40), new THREE.MeshLambertMaterial({ color: '#ffe4b5' }));
+  strand.rotation.x = -Math.PI / 2; strand.position.set(DAMM.x, 0.09, DAMM.z); scen.add(strand);
+  hinder.push({ x: DAMM.x, z: DAMM.z, r: DAMM.r + 1 });
+  anka = new THREE.Group();
+  const kropp = mesh(new THREE.SphereGeometry(1.2, 16, 12), '#ffd43b'); kropp.scale.set(1.3, 0.8, 1); anka.add(kropp);
+  const huvud = mesh(new THREE.SphereGeometry(0.7, 16, 12), '#ffd43b'); huvud.position.set(1, 1, 0); anka.add(huvud);
+  const nabb = mesh(new THREE.ConeGeometry(0.3, 0.7, 8), '#ff922b'); nabb.rotation.z = -Math.PI / 2; nabb.position.set(1.8, 0.9, 0); anka.add(nabb);
+  scen.add(anka);
+}
+
+const tradGeo = { stam: new THREE.CylinderGeometry(0.6, 0.8, 3, 8), krona: new THREE.IcosahedronGeometry(2.6, 0), apple: new THREE.SphereGeometry(0.35, 8, 6) };
+function plantaTrad(x, z, storlek = 1) {
+  const t = new THREE.Group();
+  const stam = mesh(tradGeo.stam, '#a9744f'); stam.position.y = 1.5; t.add(stam);
+  const fargerna = ['#3fb950', '#51cf66', '#2f9e44'];
+  for (const [dx, dy, dz, s] of [[0, 4.2, 0, 1], [0.9, 5.6, 0.3, 0.7], [-0.7, 5.3, -0.5, 0.65]]) {
+    const k = mesh(tradGeo.krona, fargerna[Math.floor(slump() * 3)]);
+    k.position.set(dx, dy, dz); k.scale.setScalar(s); k.rotation.set(slump() * 3, slump() * 3, 0); t.add(k);
+  }
+  if (slump() < 0.5) for (let i = 0; i < 3; i++) {
+    const a = mesh(tradGeo.apple, '#ff6b6b', false);
+    const v = slump() * 6.28; a.position.set(Math.cos(v) * 2.3, 3.8 + slump() * 1.5, Math.sin(v) * 2.3); t.add(a);
+  }
+  t.position.set(x, 0, z); t.scale.setScalar(storlek); t.rotation.y = slump() * 6.28;
+  scen.add(t);
+  hinder.push({ x, z, r: 2.4 * storlek });
+}
+for (let i = 0, n = 0; i < 2000 && n < 55; i++) {
+  const x = (slump() * 2 - 1) * VARLD.x, z = (slump() * 2 - 1) * VARLD.z;
+  if (fritt(x, z, 6)) { plantaTrad(x, z, 0.8 + slump() * 0.5); n++; }
+}
+
+// blommor (instansierade för att gå snabbt)
+{
+  const antal = 900, blommor = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(0.35, 0), new THREE.MeshLambertMaterial(), antal);
+  const m = new THREE.Matrix4(), c = new THREE.Color(), fargerna = ['#ffffff', '#ffd6e8', '#ffe066', '#c8b6ff', '#ff8fab'];
+  let n = 0;
+  for (let i = 0; i < 6000 && n < antal; i++) {
+    const x = (slump() * 2 - 1) * (VARLD.x + 40), z = (slump() * 2 - 1) * (VARLD.z + 40);
+    if (narmasteBanPunkt(x, z).avstand < H + 2.5 || Math.hypot(x - DAMM.x, z - DAMM.z) < DAMM.r + 3) continue;
+    m.makeTranslation(x, 0.25, z); blommor.setMatrixAt(n, m);
+    blommor.setColorAt(n, c.set(fargerna[Math.floor(slump() * fargerna.length)])); n++;
+  }
+  blommor.count = n; scen.add(blommor);
+}
+
+// buskhäck runt kanten (bilarna studsar mot den)
+{
+  const lista = [];
+  for (let x = -VARLD.x; x <= VARLD.x; x += 5) lista.push([x, -VARLD.z - 2], [x, VARLD.z + 2]);
+  for (let z = -VARLD.z; z <= VARLD.z; z += 5) lista.push([-VARLD.x - 2, z], [VARLD.x + 2, z]);
+  const buskar = new THREE.InstancedMesh(new THREE.IcosahedronGeometry(3.2, 1), toon('#40a85a'), lista.length);
+  buskar.castShadow = true; buskar.receiveShadow = true;
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(), e = new THREE.Euler();
+  lista.forEach(([x, z], i) => {
+    s.setScalar(0.8 + slump() * 0.5); q.setFromEuler(e.set(0, slump() * 6, 0));
+    m.compose(new THREE.Vector3(x, 1.2, z), q, s); buskar.setMatrixAt(i, m);
+  });
+  scen.add(buskar);
+}
+
+for (let i = 0; i < 18; i++) {
+  const v = i / 18 * Math.PI * 2, r = 210 + slump() * 30;
+  const kulle = mesh(new THREE.SphereGeometry(40 + slump() * 30, 20, 12), ['#7ccf6b', '#6fc067', '#86d977'][i % 3], false);
+  kulle.position.set(Math.cos(v) * r, -18, Math.sin(v) * r * 0.85); kulle.scale.y = 0.6; scen.add(kulle);
+}
+
+const moln = [];
+{
+  const geo = new THREE.IcosahedronGeometry(1, 1), mat = new THREE.MeshLambertMaterial({ color: '#ffffff', emissive: '#ffffff', emissiveIntensity: 0.35 });
+  for (let i = 0; i < 16; i++) {
+    const g = new THREE.Group();
+    for (const [dx, dy, s] of [[0, 0, 5], [5, -1, 4], [-5, -1, 3.6], [2, 2.5, 3.6]]) {
+      const b = new THREE.Mesh(geo, mat); b.position.set(dx, dy, 0); b.scale.setScalar(s); g.add(b);
+    }
+    g.position.set((slump() * 2 - 1) * 200, 38 + slump() * 22, (slump() * 2 - 1) * 160);
+    g.userData.v = 1.5 + slump() * 2;
+    scen.add(g); moln.push(g);
+  }
+}
+
+// ---------- Bilar ----------
+const ogonGeo = new THREE.SphereGeometry(0.42, 16, 12), pupillGeo = new THREE.SphereGeometry(0.24, 12, 10);
+const hjulGeo = new THREE.CylinderGeometry(0.65, 0.65, 0.55, 16);
+hjulGeo.rotateX(Math.PI / 2);
+
+function byggBil(djur) {
+  const bil = new THREE.Group();          // position + riktning
+  const kaross = new THREE.Group();       // lutar och studsar
+  bil.add(kaross);
+  const f = djur.farg;
+
+  const hjul = [];
+  for (const [x, z] of [[1.3, 1.15], [1.3, -1.15], [-1.3, 1.15], [-1.3, -1.15]]) {
+    const h = mesh(hjulGeo, '#3b2c4a'); h.position.set(x, 0.65, z); bil.add(h); hjul.push(h);
+  }
+
+  const kropp = mesh(new THREE.SphereGeometry(1.6, 24, 16), f);
+  kropp.scale.set(1.45, 0.85, 1.05); kropp.position.y = 1.35; kaross.add(kropp);
+
+  const lagg = (geo, farg, x, y, z, sx = 1, sy = sx, sz = sx) => {
+    const m = mesh(geo, farg); m.position.set(x, y, z); m.scale.set(sx, sy, sz); kaross.add(m); return m;
+  };
+  const prick = new THREE.SphereGeometry(0.35, 12, 8);
+  const rorligt = [];
+  const antenn = sida => {
+    const g = new THREE.Group();
+    const s = mesh(new THREE.CylinderGeometry(0.07, 0.07, 1.4, 6), '#3b2c4a'); s.position.y = 0.7; g.add(s);
+    const k = mesh(new THREE.SphereGeometry(0.22, 10, 8), djur.typ === 'bi' ? '#3b2c4a' : '#ef476f'); k.position.y = 1.45; g.add(k);
+    g.position.set(1.4, 2.25, 0.35 * sida); g.rotation.set(0.35 * sida, 0, -0.35);
+    kaross.add(g); rorligt.push(g);
+  };
+  // höjden på kroppens ovansida vid (x, z) – så att prickar hamnar på ytan
+  const yta = (x, z) => 1.35 + 1.36 * Math.sqrt(Math.max(0, 1 - (x / 2.32) ** 2 - (z / 1.68) ** 2));
+
+  if (djur.typ === 'nyckelpiga') {
+    lagg(new THREE.SphereGeometry(0.95, 16, 12), '#3b2c4a', 1.9, 1.35, 0);
+    for (const [x, z] of [[0.4, 0.8], [0.4, -0.8], [-0.7, 0.9], [-0.7, -0.9], [-1.5, 0.45], [-1.5, -0.45]]) lagg(prick, '#3b2c4a', x, yta(x, z) - 0.08, z, 1, 0.45, 1);
+    lagg(new THREE.BoxGeometry(3.6, 0.1, 0.12), '#3b2c4a', -0.3, yta(0, 0) - 0.02, 0);
+    antenn(1); antenn(-1);
+  } else if (djur.typ === 'bi') {
+    for (const x of [-1.1, 0, 1.1]) {
+      const r = mesh(new THREE.TorusGeometry(1.3, 0.28, 8, 24), '#3b2c4a');
+      r.rotation.y = Math.PI / 2; r.position.set(x, 1.35, 0);
+      const k = Math.sqrt(1 - (x / 2.32) ** 2); r.scale.set(k * 1.05, k * 1.05, 1); kaross.add(r);
+    }
+    const vingMat = new THREE.MeshLambertMaterial({ color: '#ffffff', transparent: true, opacity: 0.75 });
+    for (const sida of [-1, 1]) {
+      const v = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 8), vingMat);
+      v.scale.set(1.2, 0.1, 0.7); v.position.set(-0.2, 2.6, 1.1 * sida);
+      v.userData.sida = sida; kaross.add(v); rorligt.push(v);
+    }
+    lagg(new THREE.ConeGeometry(0.3, 0.8, 8), '#3b2c4a', -2.45, 1.3, 0).rotation.z = Math.PI / 2;
+    antenn(1); antenn(-1);
+  } else if (djur.typ === 'groda') {
+    for (const [x, z] of [[0.2, 0.8], [-1.0, -0.6], [-0.5, 0.1]]) lagg(prick, '#25a56c', x, yta(x, z) - 0.08, z, 0.9, 0.4, 0.9);
+  } else if (djur.typ === 'val') {
+    const fena = lagg(new THREE.BoxGeometry(0.8, 0.25, 2.8), '#2a9dc9', -2.6, 1.9, 0);
+    fena.rotation.z = 0.35;
+    lagg(new THREE.SphereGeometry(1, 16, 12), '#ffffff', 0.5, 1.0, 0, 1.6, 0.5, 0.95);
+    const pust = mesh(new THREE.CylinderGeometry(0.12, 0.3, 1.2, 8), '#bfeaff'); pust.position.set(0.2, 3.0, 0); kaross.add(pust); rorligt.push(pust);
+    const droppe = mesh(new THREE.SphereGeometry(0.4, 10, 8), '#bfeaff'); droppe.position.set(0.2, 3.7, 0); kaross.add(droppe);
+  }
+
+  // stora ögon på toppen
+  const stora = djur.typ === 'groda';
+  const ogonX = stora ? 1.05 : 2.15, ogonY = stora ? 2.6 : 1.75, ogonZ = stora ? 0.75 : 0.5;
+  for (const sida of [-1, 1]) {
+    if (stora) lagg(new THREE.SphereGeometry(0.7, 16, 12), f, ogonX, ogonY - 0.2, ogonZ * sida);
+    lagg(ogonGeo, '#ffffff', ogonX + (stora ? 0.2 : 0), ogonY, ogonZ * sida, stora ? 1.3 : 1);
+    lagg(pupillGeo, '#2b1f38', ogonX + (stora ? 0.68 : 0.33), ogonY + 0.05, ogonZ * sida * 1.05);
+  }
+  if (djur.typ !== 'nyckelpiga') for (const sida of [-1, 1]) lagg(new THREE.SphereGeometry(0.22, 10, 8), '#ff8fab', 2.05, 1.25, 0.95 * sida, 1, 0.6, 1);
+  const leende = mesh(new THREE.TorusGeometry(0.4, 0.07, 6, 16, Math.PI), djur.typ === 'nyckelpiga' ? '#ffffff' : '#3b2c4a');
+  leende.rotation.set(Math.PI, Math.PI / 2, 0);
+  leende.position.set(djur.typ === 'nyckelpiga' ? 2.78 : 2.28, 1.3, 0); kaross.add(leende);
+
+  // "TUT!"-pratbubbla
+  const c = document.createElement('canvas'); c.width = 256; c.height = 150;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.strokeStyle = f; g.lineWidth = 10;
+  g.beginPath(); g.roundRect(10, 10, 236, 100, 50); g.fill(); g.stroke();
+  g.beginPath(); g.moveTo(110, 106); g.lineTo(128, 140); g.lineTo(146, 106); g.fill();
+  g.fillStyle = f; g.font = 'bold 64px "Trebuchet MS", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText('TUT!', 128, 62);
+  const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  const bubbla = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false }));
+  bubbla.position.y = 5.4; bubbla.visible = false; bubbla.renderOrder = 10;
+  bil.add(bubbla);
+
+  scen.add(bil);
+  return { bil, kaross, hjul, rorligt, bubbla };
 }
 
 // ---------- Ljud ----------
@@ -146,267 +345,268 @@ const ljudEffekt = {
   pling: () => { ton(880, 0, 0.15); ton(1175, 0.08, 0.15); ton(1568, 0.16, 0.3); },
   boing: () => ton(420, 0, 0.25, 'sine', 0.2, 140),
   hej: () => [523, 659, 784, 1047].forEach((f, i) => ton(f, i * 0.1, 0.25, 'triangle', 0.2)),
+  varv: () => [784, 988, 1175, 1568, 1175, 1568].forEach((f, i) => ton(f, i * 0.09, 0.2, 'triangle', 0.18)),
 };
 
 // ---------- Spelare ----------
 const spelare = new Map();   // klientId -> spelare
-const BIL_R = 30;
-
-function startPosition(index) {
-  const p = punktPaBana(Math.PI / 2);
-  return { x: p.x - 60 - index * 75, y: p.y + (index % 2 ? 28 : -28) };
-}
 
 function laggTillSpelare(klientId, conn) {
   if (spelare.has(klientId)) {
     const s = spelare.get(klientId);
     s.conn = conn; s.borta = false; s.bortaTid = 0;
+    uppdateraHud();
     return s;
   }
   if (spelare.size >= MAX_SPELARE) return null;
   const upptagna = new Set([...spelare.values()].map(s => s.djur.typ));
   const djur = DJUR.find(d => !upptagna.has(d.typ));
-  const pos = startPosition(spelare.size);
-  const s = { id: klientId, conn, djur, x: pos.x, y: pos.y, vinkel: 0, styr: 0, malStyr: 0,
-    stjarnor: 0, tutTid: 0, stuns: 0, borta: false, bortaTid: 0, gungTid: Math.random() * 10 };
+  const index = DJUR.indexOf(djur);
+  // startplats strax bakom mållinjen
+  const bi = (N - 10 - Math.floor(index / 2) * 12) % N, p = banPunkter[bi], r = banRiktning[bi];
+  const sid = (index % 2 ? 1 : -1) * 3.2;
+  const s = {
+    id: klientId, conn, djur, modell: byggBil(djur),
+    x: p.x - r.z * sid, z: p.z + r.x * sid, vinkel: Math.atan2(r.z, r.x),
+    styr: 0, malStyr: 0, fart: 0, stjarnor: 0, varv: 0, banIndex: bi, framsteg: 0,
+    tutTid: 0, stuns: 0, borta: false, bortaTid: 0, tid: Math.random() * 10,
+    kamera: new THREE.PerspectiveCamera(68, 1, 0.5, 600), kameraKlar: false,
+  };
   spelare.set(klientId, s);
   ljudEffekt.hej();
-  for (let i = 0; i < 30; i++) partikel(s.x, s.y, djur.farg);
+  for (let i = 0; i < 30; i++) partikel(s.x, 2, s.z, djur.farg);
   uppdateraHud();
   return s;
 }
 
+function taBortSpelare(s) {
+  scen.remove(s.modell.bil);
+  spelare.delete(s.id);
+  uppdateraHud();
+}
+
 function skicka(s, data) { try { if (s.conn && s.conn.open) s.conn.send(data); } catch (e) {} }
+function tuta(s) { s.tutTid = 0.9; ljudEffekt.tut(s.djur.tut); }
 
-function tuta(s) {
-  s.tutTid = 0.9;
-  ljudEffekt.tut(s.djur.tut);
-}
-
-// ---------- Stjärnor och partiklar ----------
-const stjarnor = [];
-function nyStjarna() {
-  for (let forsok = 0; forsok < 30; forsok++) {
-    const p = punktPaBana(Math.random() * Math.PI * 2);
-    const x = p.x + (Math.random() - 0.5) * 70, y = p.y + (Math.random() - 0.5) * 70;
-    const forNara = [...spelare.values()].some(s => Math.hypot(s.x - x, s.y - y) < 200) ||
-                    stjarnor.some(st => Math.hypot(st.x - x, st.y - y) < 120);
-    if (!forNara) return { x, y, fas: Math.random() * 6, ny: 0 };
+// ---------- Stjärnor ----------
+const stjarnGeo = (() => {
+  const form = new THREE.Shape();
+  for (let i = 0; i < 10; i++) {
+    const a = Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 0.75 : 1.6;
+    i ? form.lineTo(Math.cos(a) * r, Math.sin(a) * r) : form.moveTo(Math.cos(a) * r, Math.sin(a) * r);
   }
-  const p = punktPaBana(Math.random() * Math.PI * 2);
-  return { x: p.x, y: p.y, fas: 0, ny: 0 };
-}
-for (let i = 0; i < 7; i++) stjarnor.push(nyStjarna());
+  const g = new THREE.ExtrudeGeometry(form, { depth: 0.5, bevelEnabled: true, bevelThickness: 0.2, bevelSize: 0.2, bevelSegments: 2 });
+  g.center(); return g;
+})();
+const stjarnMat = new THREE.MeshToonMaterial({ color: '#ffd43b', emissive: '#ffb703', emissiveIntensity: 0.35, gradientMap: tonKarta });
+const stjarnOga = new THREE.SphereGeometry(0.14, 8, 6);
 
+const stjarnor = [];
+function placeraStjarna(st) {
+  for (let forsok = 0; forsok < 40; forsok++) {
+    const i = Math.floor(Math.random() * N), p = banPunkter[i], r = banRiktning[i];
+    const sid = (Math.random() - 0.5) * (BANBREDD - 4);
+    const x = p.x - r.z * sid, z = p.z + r.x * sid;
+    const forNara = [...spelare.values()].some(s => Math.hypot(s.x - x, s.z - z) < 25) ||
+                    stjarnor.some(o => o !== st && Math.hypot(o.x - x, o.z - z) < 15);
+    if (!forNara || forsok === 39) { st.x = x; st.z = z; break; }
+  }
+  st.ny = 0; st.grupp.position.set(st.x, 2.2, st.z);
+}
+for (let i = 0; i < 14; i++) {
+  const grupp = new THREE.Group();
+  const m = new THREE.Mesh(stjarnGeo, stjarnMat); m.castShadow = true; grupp.add(m);
+  for (const sida of [-1, 1]) for (const fram of [-1, 1]) {
+    const o = new THREE.Mesh(stjarnOga, toon('#3b2c4a'));
+    o.position.set(0.35 * sida, 0.15, 0.5 * fram); grupp.add(o);
+  }
+  scen.add(grupp);
+  const st = { grupp, x: 0, z: 0, ny: 0, fas: Math.random() * 6 };
+  stjarnor.push(st); placeraStjarna(st);
+}
+
+// ---------- Partiklar (små stjärnor) ----------
+const partikelTextur = (() => {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d'); g.fillStyle = '#fff'; g.beginPath();
+  for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 13 : 30; g.lineTo(32 + Math.cos(a) * r, 32 + Math.sin(a) * r); }
+  g.fill(); return new THREE.CanvasTexture(c);
+})();
 const partiklar = [];
-function partikel(x, y, farg) {
-  const a = Math.random() * Math.PI * 2, v = 80 + Math.random() * 260;
-  partiklar.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 80, liv: 1, farg,
-    rot: Math.random() * 6, form: Math.random() < 0.5 ? 'stjarna' : 'konfetti' });
+for (let i = 0; i < 160; i++) {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: partikelTextur, transparent: true, depthWrite: false }));
+  sp.visible = false; sp.scale.setScalar(0.6); scen.add(sp);
+  partiklar.push({ sp, liv: 0, vx: 0, vy: 0, vz: 0 });
+}
+let nastaPartikel = 0;
+function partikel(x, y, z, farg) {
+  const p = partiklar[nastaPartikel++ % partiklar.length];
+  const a = Math.random() * Math.PI * 2, v = 4 + Math.random() * 9;
+  p.vx = Math.cos(a) * v; p.vz = Math.sin(a) * v; p.vy = 6 + Math.random() * 8;
+  p.liv = 1; p.sp.position.set(x, y, z); p.sp.material.color.set(farg); p.sp.visible = true;
 }
 
 // ---------- Uppdatering ----------
-function uppdatera(dt) {
-  for (const s of spelare.values()) {
-    s.gungTid += dt;
+const MAXFART = 21;
+function uppdatera(dt, tid) {
+  for (const s of [...spelare.values()]) {
+    s.tid += dt;
     if (s.borta) {
       s.bortaTid += dt;
-      if (s.bortaTid > 45) { spelare.delete(s.id); uppdateraHud(); }
-      continue;
+      if (s.bortaTid > 45) { taBortSpelare(s); continue; }
+    } else {
+      s.styr += (s.malStyr - s.styr) * mjuk(dt, 8);
     }
-    s.styr += (s.malStyr - s.styr) * Math.min(1, dt * 10);
-    const paVag = avstandTillBana(s.x, s.y) < BANA.bredd / 2 + 6;
-    const fart = paVag ? 190 : 125;
-    s.vinkel += s.styr * 2.7 * dt;
-    s.x += Math.cos(s.vinkel) * fart * dt;
-    s.y += Math.sin(s.vinkel) * fart * dt;
+    const { index, avstand } = narmasteBanPunkt(s.x, s.z);
+    const paVag = avstand < H + 1;
+    const malFart = s.borta ? 0 : (paVag ? MAXFART : 13);
+    s.fart += (malFart - s.fart) * mjuk(dt, s.borta ? 3 : 1.5);
+    s.vinkel += s.styr * 1.9 * dt * Math.min(1, s.fart / 8);
+    s.x += Math.cos(s.vinkel) * s.fart * dt;
+    s.z += Math.sin(s.vinkel) * s.fart * dt;
     s.tutTid = Math.max(0, s.tutTid - dt);
-    s.stuns = Math.max(0, s.stuns - dt * 3);
+    s.stuns = Math.max(0, s.stuns - dt * 2.5);
 
-    // kanterna
+    // varv: räkna hur långt längs banan man kommit
+    let steg = index - s.banIndex;
+    if (steg > N / 2) steg -= N;
+    if (steg < -N / 2) steg += N;
+    if (Math.abs(steg) < 60) s.framsteg += steg;
+    s.banIndex = index;
+    if (s.framsteg >= N) {
+      s.framsteg -= N; s.varv++;
+      ljudEffekt.varv();
+      for (let i = 0; i < 40; i++) partikel(s.x, 3, s.z, ['#ef476f', '#ffd43b', '#4cc9f0', '#3ccf8e'][i % 4]);
+      skicka(s, { t: 'varv', n: s.varv });
+      uppdateraHud();
+    }
+
+    // studs mot häcken, träden och dammen
     let studs = false;
-    if (s.x < BIL_R) { s.x = BIL_R; s.vinkel = Math.PI - s.vinkel; studs = true; }
-    if (s.x > W - BIL_R) { s.x = W - BIL_R; s.vinkel = Math.PI - s.vinkel; studs = true; }
-    if (s.y < BIL_R) { s.y = BIL_R; s.vinkel = -s.vinkel; studs = true; }
-    if (s.y > H - BIL_R) { s.y = H - BIL_R; s.vinkel = -s.vinkel; studs = true; }
-
-    // träd och damm
+    if (Math.abs(s.x) > VARLD.x - BIL_R) { s.x = Math.sign(s.x) * (VARLD.x - BIL_R); s.vinkel = Math.PI - s.vinkel; studs = true; }
+    if (Math.abs(s.z) > VARLD.z - BIL_R) { s.z = Math.sign(s.z) * (VARLD.z - BIL_R); s.vinkel = -s.vinkel; studs = true; }
     for (const h of hinder) {
-      const dx = s.x - h.x, dy = s.y - h.y, d = Math.hypot(dx, dy), min = h.r + BIL_R - 6;
+      const dx = s.x - h.x, dz = s.z - h.z, d = Math.hypot(dx, dz), min = h.r + BIL_R;
       if (d < min) {
-        const nx = dx / d, ny = dy / d;
-        s.x = h.x + nx * min; s.y = h.y + ny * min;
-        const vx = Math.cos(s.vinkel), vy = Math.sin(s.vinkel), p = vx * nx + vy * ny;
-        if (p < 0) { s.vinkel = Math.atan2(vy - 2 * p * ny, vx - 2 * p * nx); studs = true; }
+        const nx = dx / d, nz = dz / d;
+        s.x = h.x + nx * min; s.z = h.z + nz * min;
+        const vx = Math.cos(s.vinkel), vz = Math.sin(s.vinkel), p = vx * nx + vz * nz;
+        if (p < 0) { s.vinkel = Math.atan2(vz - 2 * p * nz, vx - 2 * p * nx); studs = true; }
       }
     }
-    if (studs && s.stuns < 0.3) { s.stuns = 1; ljudEffekt.boing(); }
+    if (studs) { if (s.stuns < 0.3) ljudEffekt.boing(); s.stuns = 1; s.fart *= 0.6; }
 
-    // stjärnor
-    for (let i = 0; i < stjarnor.length; i++) {
-      const st = stjarnor[i];
+    if (!s.borta) for (const st of stjarnor) {
       if (st.ny < 1) continue;
-      if (Math.hypot(st.x - s.x, st.y - s.y) < 50) {
+      if (Math.hypot(st.x - s.x, st.z - s.z) < 3.6) {
         s.stjarnor++;
-        for (let k = 0; k < 18; k++) partikel(st.x, st.y, k % 2 ? '#ffd43b' : s.djur.farg);
+        for (let k = 0; k < 20; k++) partikel(st.x, 2.2, st.z, k % 2 ? '#ffd43b' : s.djur.farg);
         ljudEffekt.pling();
         skicka(s, { t: 'stjarnor', n: s.stjarnor });
-        stjarnor[i] = nyStjarna();
+        placeraStjarna(st);
         uppdateraHud();
       }
     }
   }
 
   // bilar knuffar mjukt på varandra
-  const lista = [...spelare.values()].filter(s => !s.borta);
+  const lista = [...spelare.values()];
   for (let i = 0; i < lista.length; i++) for (let j = i + 1; j < lista.length; j++) {
     const a = lista[i], b = lista[j];
-    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
+    const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz) || 1;
     if (d < BIL_R * 2) {
-      const tryck = (BIL_R * 2 - d) / 2, nx = dx / d, ny = dy / d;
-      a.x -= nx * tryck; a.y -= ny * tryck; b.x += nx * tryck; b.y += ny * tryck;
+      const tryck = (BIL_R * 2 - d) / 2, nx = dx / d, nz = dz / d;
+      a.x -= nx * tryck; a.z -= nz * tryck; b.x += nx * tryck; b.z += nz * tryck;
       if (a.stuns < 0.3 && b.stuns < 0.3) { a.stuns = b.stuns = 1; ljudEffekt.boing(); }
     }
   }
 
-  for (const st of stjarnor) { st.fas += dt * 3; st.ny = Math.min(1, st.ny + dt * 2); }
-  for (const p of partiklar) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 300 * dt; p.vx *= 0.98; p.liv -= dt * 0.9; p.rot += dt * 6; }
-  for (let i = partiklar.length - 1; i >= 0; i--) if (partiklar[i].liv <= 0) partiklar.splice(i, 1);
-  for (const m of moln) { m.x += m.v * dt; if (m.x > W + 200) { m.x = -200; m.y = 60 + Math.random() * 760; } }
-}
-
-// ---------- Rita ----------
-function ritaStjarnForm(c, x, y, r, rot = 0) {
-  c.beginPath();
-  for (let i = 0; i < 10; i++) {
-    const a = rot - Math.PI / 2 + i * Math.PI / 5, rr = i % 2 ? r * 0.48 : r;
-    c.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
-  }
-  c.closePath();
-}
-
-function ritaBil(c, s) {
-  const d = s.djur;
-  c.save();
-  c.translate(s.x, s.y);
-  c.globalAlpha = s.borta ? 0.4 : 1;
-
-  // skugga
-  c.fillStyle = 'rgba(0,0,0,0.18)';
-  c.beginPath(); c.ellipse(5, 8, 40, 30, s.vinkel, 0, 7); c.fill();
-
-  c.rotate(s.vinkel);
-  const studs = Math.sin(s.stuns * 12) * s.stuns * 0.18;
-  const gung = s.borta ? 0 : Math.sin(s.gungTid * 14) * 0.03;
-  c.scale(1 + studs, 1 - studs + gung);
-  c.rotate(s.styr * 0.12);
-
-  // hjul
-  c.fillStyle = '#3b2c4a';
-  for (const [x, y] of [[-20, -26], [16, -26], [-20, 20], [16, 20]]) { ritaRundRekt(c, x - 2, y, 16, 7, 3); c.fill(); }
-
-  // vingar (bi) / fena (val)
-  if (d.typ === 'bi') {
-    c.fillStyle = 'rgba(255,255,255,0.8)';
-    const flax = Math.sin(s.gungTid * 40) * 0.25;
-    c.beginPath(); c.ellipse(-6, -26, 18, 10, -0.5 + flax, 0, 7); c.fill();
-    c.beginPath(); c.ellipse(-6, 26, 18, 10, 0.5 - flax, 0, 7); c.fill();
-  }
-  if (d.typ === 'val') {
-    c.fillStyle = '#2a9dc9';
-    c.beginPath(); c.moveTo(-28, 0); c.lineTo(-46, -16); c.quadraticCurveTo(-40, 0, -46, 16); c.closePath(); c.fill();
-  }
-
-  // kropp
-  c.fillStyle = d.farg;
-  ritaRundRekt(c, -32, -23, 64, 46, 22); c.fill();
-  c.lineWidth = 3; c.strokeStyle = 'rgba(0,0,0,0.12)'; c.stroke();
-
-  c.save(); ritaRundRekt(c, -32, -23, 64, 46, 22); c.clip();
-  if (d.typ === 'nyckelpiga') {
-    c.fillStyle = '#3b2c4a';
-    c.beginPath(); c.arc(32, 0, 20, 0, 7); c.fill();
-    c.fillRect(-32, -1.5, 52, 3);
-    for (const [x, y] of [[-16, -12], [-16, 12], [0, -14], [0, 14], [-26, 0]]) { c.beginPath(); c.arc(x, y, 5, 0, 7); c.fill(); }
-  } else if (d.typ === 'bi') {
-    c.fillStyle = '#3b2c4a';
-    for (const x of [-22, -6, 10]) c.fillRect(x, -23, 7, 46);
-  } else if (d.typ === 'groda') {
-    c.fillStyle = 'rgba(255,255,255,0.25)';
-    for (const [x, y, r] of [[-14, -8, 6], [-4, 10, 4], [-20, 10, 4]]) { c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); }
-  } else if (d.typ === 'val') {
-    c.fillStyle = 'rgba(255,255,255,0.45)';
-    c.beginPath(); c.ellipse(-4, 0, 18, 10, 0, 0, 7); c.fill();
-  }
-  c.restore();
-
-  // ögon (grodan har stora ögon som sticker ut)
-  const stora = d.typ === 'groda';
-  const ogonX = stora ? 20 : 18, ogonY = stora ? 15 : 10, ogonR = stora ? 10 : 8;
-  for (const sida of [-1, 1]) {
-    c.fillStyle = stora ? d.farg : '#fff';
-    if (stora) { c.beginPath(); c.arc(ogonX, sida * ogonY, ogonR + 3, 0, 7); c.fill(); }
-    c.fillStyle = '#fff'; c.beginPath(); c.arc(ogonX, sida * ogonY, ogonR, 0, 7); c.fill();
-    c.fillStyle = '#3b2c4a'; c.beginPath(); c.arc(ogonX + 3, sida * ogonY + s.styr * 3, ogonR * 0.55, 0, 7); c.fill();
-    c.fillStyle = '#fff'; c.beginPath(); c.arc(ogonX + 4.5, sida * ogonY - 2 + s.styr * 3, ogonR * 0.2, 0, 7); c.fill();
-  }
-  // kinder och leende
-  if (d.typ !== 'nyckelpiga') {
-    c.fillStyle = 'rgba(255,120,150,0.55)';
-    c.beginPath(); c.arc(24, -19, 4, 0, 7); c.fill(); c.beginPath(); c.arc(24, 19, 4, 0, 7); c.fill();
-  }
-  c.strokeStyle = d.typ === 'nyckelpiga' ? '#fff' : '#3b2c4a'; c.lineWidth = 2.5; c.lineCap = 'round';
-  c.beginPath(); c.arc(24, 0, 7, -1.1, 1.1); c.stroke();
-
-  c.restore();
-
-  // "TUT!"-bubbla
-  if (s.tutTid > 0) {
-    const t = 0.9 - s.tutTid, pop = Math.min(1, t * 8) * (1 + Math.sin(t * 25) * 0.06);
-    c.save();
-    c.translate(s.x, s.y - 62); c.scale(pop, pop);
-    c.fillStyle = '#fff'; c.strokeStyle = d.farg; c.lineWidth = 4;
-    ritaRundRekt(c, -48, -24, 96, 44, 22); c.fill(); c.stroke();
-    c.beginPath(); c.moveTo(-8, 19); c.lineTo(0, 32); c.lineTo(8, 19); c.fill();
-    c.fillStyle = d.farg; c.font = 'bold 30px "Trebuchet MS", sans-serif';
-    c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('TUT!', 0, -1);
-    c.restore();
-  }
-}
-
-function rita() {
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.fillStyle = '#5daa56'; ctx.fillRect(0, 0, canvas.width, canvas.height);
-  const s = skala * dpr;
-  ctx.setTransform(s, 0, 0, s, offX * dpr, offY * dpr);
-  ctx.drawImage(bakgrund, 0, 0, W, H);
-
-  for (const st of stjarnor) {
-    const r = Math.max(1, 22 * st.ny + Math.sin(st.fas) * 2 * st.ny);
-    ctx.fillStyle = 'rgba(0,0,0,0.12)'; ctx.beginPath(); ctx.ellipse(st.x + 4, st.y + 16, 16 * st.ny, 6 * st.ny, 0, 0, 7); ctx.fill();
-    const y = st.y - 6 + Math.sin(st.fas) * 5;
-    ctx.fillStyle = '#ffd43b'; ctx.strokeStyle = '#f59f00'; ctx.lineWidth = 3;
-    ritaStjarnForm(ctx, st.x, y, r, Math.sin(st.fas * 0.5) * 0.2); ctx.fill(); ctx.stroke();
-    ctx.fillStyle = '#3b2c4a';
-    if (st.ny > 0.8) { ctx.beginPath(); ctx.arc(st.x - 5, y + 1, 2.2, 0, 7); ctx.arc(st.x + 5, y + 1, 2.2, 0, 7); ctx.fill(); }
-  }
-
-  const sorterade = [...spelare.values()].sort((a, b) => a.y - b.y);
-  for (const sp of sorterade) ritaBil(ctx, sp);
-
-  for (const p of partiklar) {
-    ctx.globalAlpha = Math.max(0, p.liv); ctx.fillStyle = p.farg;
-    if (p.form === 'stjarna') { ritaStjarnForm(ctx, p.x, p.y, 7, p.rot); ctx.fill(); }
-    else { ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.fillRect(-5, -3, 10, 6); ctx.restore(); }
-  }
-  ctx.globalAlpha = 1;
-
-  ctx.fillStyle = 'rgba(255,255,255,0.55)';
-  for (const m of moln) {
-    for (const [dx, dy, r] of [[0, 0, 40], [40, 8, 32], [-38, 10, 28], [10, -20, 30]]) {
-      ctx.beginPath(); ctx.arc(m.x + dx * m.s, m.y + dy * m.s, r * m.s, 0, 7); ctx.fill();
+  // modellerna följer spelarna
+  for (const s of spelare.values()) {
+    const m = s.modell, k = s.fart / MAXFART;
+    m.bil.position.set(s.x, 0, s.z);
+    m.bil.rotation.y = -s.vinkel;
+    const studs = Math.sin(s.stuns * 14) * s.stuns * 0.2;
+    m.kaross.position.y = Math.abs(Math.sin(s.tid * 9)) * 0.08 * k + Math.max(0, studs) * 1.5;
+    m.kaross.scale.set(1 + studs, 1 - studs, 1 + studs);
+    m.kaross.rotation.x = -s.styr * 0.18 * k;                 // lutar utåt i kurvan
+    m.kaross.rotation.z = Math.sin(s.tid * 9) * 0.02 * k;
+    for (const h of m.hjul) h.rotation.z -= s.fart * dt / 0.65;
+    m.hjul[0].rotation.y = m.hjul[1].rotation.y = -s.styr * 0.45;
+    for (const a of m.rorligt) {
+      if (a.userData.sida) a.rotation.x = (-0.5 + Math.sin(s.tid * 40) * 0.35) * a.userData.sida;   // biets vingar
+      else a.rotation.y = Math.sin(s.tid * 7 + a.position.z) * 0.25;
+    }
+    m.bubbla.visible = s.tutTid > 0;
+    if (s.tutTid > 0) {
+      const t = 0.9 - s.tutTid, pop = Math.min(1, t * 8) * (1 + Math.sin(t * 25) * 0.06);
+      m.bubbla.scale.set(4.2 * pop, 2.46 * pop, 1);
     }
   }
+
+  for (const st of stjarnor) {
+    st.fas += dt; st.ny = Math.min(1, st.ny + dt * 1.5);
+    st.grupp.rotation.y = st.fas * 2;
+    st.grupp.position.y = 2.2 + Math.sin(st.fas * 3) * 0.4;
+    st.grupp.scale.setScalar(Math.max(0.01, st.ny));
+  }
+  for (const p of partiklar) {
+    if (p.liv <= 0) continue;
+    p.liv -= dt * 0.8; p.vy -= 20 * dt;
+    p.sp.position.x += p.vx * dt; p.sp.position.y += p.vy * dt; p.sp.position.z += p.vz * dt;
+    p.sp.material.opacity = Math.max(0, p.liv);
+    if (p.liv <= 0 || p.sp.position.y < 0) { p.sp.visible = false; p.liv = 0; }
+  }
+  for (const g of moln) { g.position.x += g.userData.v * dt; if (g.position.x > 220) g.position.x = -220; }
+  const v = tid / 4;
+  anka.position.set(DAMM.x + Math.cos(v) * 7, 0.6, DAMM.z + Math.sin(v) * 7);
+  anka.rotation.y = -v - Math.PI;
+}
+
+// ---------- Kameror och delad skärm ----------
+const oversikt = new THREE.PerspectiveCamera(50, 1, 1, 800);
+const tmp = new THREE.Vector3();
+
+function foljKamera(s, dt) {
+  const fx = Math.cos(s.vinkel), fz = Math.sin(s.vinkel);
+  tmp.set(s.x - fx * 10, 4.6, s.z - fz * 10);
+  if (!s.kameraKlar) { s.kamera.position.copy(tmp); s.kameraKlar = true; }
+  else s.kamera.position.lerp(tmp, mjuk(dt, 5));
+  s.kamera.lookAt(s.x + fx * 7, 1.6, s.z + fz * 7);
+  s.kamera.fov = 66 + (s.fart / MAXFART) * 6;
+}
+
+// [x, y, bredd, höjd] i CSS-pixlar, y räknat nerifrån (som WebGL)
+function vyer(antal, b, h) {
+  if (antal <= 1) return [[0, 0, b, h]];
+  if (antal === 2) return [[0, h / 2, b, h / 2], [0, 0, b, h / 2]];
+  return [[0, h / 2, b / 2, h / 2], [b / 2, h / 2, b / 2, h / 2], [0, 0, b / 2, h / 2], [b / 2, 0, b / 2, h / 2]];
+}
+
+let hudNyckel = '';
+function rita(dt, tid) {
+  const b = innerWidth, h = innerHeight;
+  const aktiva = [...spelare.values()].filter(s => !s.borta);
+  const rutor = vyer(aktiva.length, b, h);
+  renderer.shadowMap.needsUpdate = true;
+
+  rutor.forEach(([x, y, w, hh], i) => {
+    let kamera;
+    const s = aktiva[i];
+    if (s) { foljKamera(s, dt); kamera = s.kamera; }
+    else {   // ingen spelare i rutan: kameran svävar runt banan
+      const v = tid * 0.08;
+      oversikt.position.set(Math.cos(v) * 150, 85, Math.sin(v) * 120);
+      oversikt.lookAt(0, 0, 0);
+      kamera = oversikt;
+    }
+    kamera.aspect = w / hh; kamera.updateProjectionMatrix();
+    renderer.setViewport(x, y, w, hh); renderer.setScissor(x, y, w, hh);
+    renderer.render(scen, kamera);
+  });
+
+  const nyckel = rutor.map(r => r.join(',')).join('|') + aktiva.map(s => s.id).join();
+  if (nyckel !== hudNyckel) { hudNyckel = nyckel; placeraHud(aktiva, rutor); }
 }
 
 // ---------- HUD och lobby ----------
@@ -415,13 +615,26 @@ const lobby = document.getElementById('lobby');
 function uppdateraHud() {
   hud.innerHTML = '';
   for (const s of spelare.values()) {
+    if (s.borta) continue;
     const el = document.createElement('div');
-    el.className = 'spelare' + (s.borta ? ' borta' : '');
-    el.innerHTML = `<span class="prick" style="background:${s.djur.farg}"></span>⭐ ${s.stjarnor}`;
+    el.className = 'spelare'; el.dataset.id = s.id;
+    el.innerHTML = `<span class="prick" style="background:${s.djur.farg}"></span>⭐ ${s.stjarnor}` +
+      (s.varv ? `<span class="varv">🏁 ${s.varv}</span>` : '');
     hud.appendChild(el);
   }
-  lobby.classList.toggle('liten', spelare.size > 0);
-  lobby.classList.toggle('full', spelare.size >= MAX_SPELARE);
+  hudNyckel = '';
+  const aktiva = [...spelare.values()].filter(s => !s.borta).length;
+  lobby.classList.toggle('liten', aktiva > 0);
+  lobby.classList.toggle('full', aktiva >= MAX_SPELARE);
+}
+function placeraHud(aktiva, rutor) {
+  aktiva.forEach((s, i) => {
+    const el = hud.querySelector(`[data-id="${CSS.escape(s.id)}"]`);
+    if (!el || !rutor[i]) return;
+    const [x, y, w, hh] = rutor[i];
+    el.style.left = (x + w / 2) + 'px';
+    el.style.top = (innerHeight - y - hh + 12) + 'px';
+  });
 }
 
 function sattStatus(text) { document.getElementById('status').textContent = text; }
@@ -485,6 +698,7 @@ function startaNat() {
 
 // ---------- Tangentbord (för att testa utan mobil) ----------
 const tangenter = new Set();
+const tangentStyr = () => (tangenter.has('ArrowRight') ? 1 : 0) - (tangenter.has('ArrowLeft') ? 1 : 0);
 addEventListener('keydown', e => {
   if (['ArrowLeft', 'ArrowRight', ' '].includes(e.key)) {
     e.preventDefault();
@@ -492,23 +706,27 @@ addEventListener('keydown', e => {
     if (!s) return;
     if (e.key === ' ' && !e.repeat) tuta(s);
     tangenter.add(e.key);
-    s.malStyr = (tangenter.has('ArrowRight') ? 1 : 0) - (tangenter.has('ArrowLeft') ? 1 : 0);
+    s.malStyr = tangentStyr();
   }
 });
 addEventListener('keyup', e => {
   tangenter.delete(e.key);
   const s = spelare.get('tangentbord');
-  if (s) s.malStyr = (tangenter.has('ArrowRight') ? 1 : 0) - (tangenter.has('ArrowLeft') ? 1 : 0);
+  if (s) s.malStyr = tangentStyr();
 });
 
 // ---------- Start ----------
+function anpassaStorlek() { renderer.setSize(innerWidth, innerHeight, false); hudNyckel = ''; }
 addEventListener('resize', anpassaStorlek);
 anpassaStorlek();
 startaNat();
+
+Object.assign(window, { spelare, laggTillSpelare, tuta });   // för felsökning i konsolen
+
 let senast = performance.now();
 function loop(nu) {
   const dt = klamp((nu - senast) / 1000, 0, 0.05); senast = nu;
-  uppdatera(dt); rita();
+  uppdatera(dt, nu / 1000); rita(dt, nu / 1000);
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);
