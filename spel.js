@@ -333,13 +333,20 @@ function byggBil(djur) {
 
 // ---------- Ljud ----------
 let ljud = null;
+// Webbläsare spelar inget ljud förrän någon klickat på sidan (mobilens tut räknas inte).
+// En tydlig knapp syns därför så länge ljudet är avstängt.
+const ljudKnapp = document.getElementById('ljudKnapp');
+function visaLjudLage() { ljudKnapp.classList.toggle('syns', !ljud || ljud.state !== 'running'); }
 function vaknaLjud() {
-  if (!ljud) { try { ljud = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; } }
-  if (ljud.state === 'suspended') ljud.resume();
-  document.getElementById('ljud').style.display = 'none';
+  if (!ljud) {
+    try { ljud = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
+    ljud.onstatechange = visaLjudLage;
+  }
+  if (ljud.state !== 'running') ljud.resume().then(visaLjudLage, visaLjudLage);
+  visaLjudLage();
 }
-addEventListener('pointerdown', vaknaLjud);
-addEventListener('keydown', vaknaLjud);
+for (const h of ['pointerdown', 'click', 'touchend', 'keydown']) addEventListener(h, vaknaLjud);
+setInterval(visaLjudLage, 1000);   // t.ex. om datorn byter ljudutgång och ljudet pausas
 
 function ton(frekvens, start, langd, typ = 'sine', volym = 0.25, slutFrekvens = null) {
   if (!ljud || ljud.state !== 'running') return;

@@ -37,12 +37,17 @@
   #kod { font-size: 44px; font-weight: bold; letter-spacing: 10px; margin-top: 12px; color: #118ab2; }
   #lank { font-size: 14px; opacity: .6; margin-top: 4px; word-break: break-all; max-width: 340px; }
   #status { font-size: 18px; margin-top: 12px; }
-  #ljud { font-size: 16px; margin-top: 8px; opacity: .75; }
+  #ljudKnapp { position: fixed; top: 14px; right: 14px; display: none; align-items: center; gap: 8px;
+    font: inherit; font-size: 22px; font-weight: bold; color: #fff; background: #ef476f; border: 4px solid #fff;
+    border-radius: 999px; padding: 10px 20px; box-shadow: 0 5px 0 rgba(0,0,0,.18); cursor: pointer;
+    animation: gunga 1.6s ease-in-out infinite; z-index: 5; }
+  #ljudKnapp.syns { display: flex; }
+  @keyframes gunga { 50% { transform: scale(1.08); } }
 
   /* När någon kör krymper lobbyn till ett hörn så fler kan hoppa in */
   #lobby.liten { inset: auto 16px 16px auto; }
   #lobby.liten .kort { padding: 12px 14px; border-radius: 22px; }
-  #lobby.liten h1, #lobby.liten .under, #lobby.liten #lank, #lobby.liten #ljud { display: none; }
+  #lobby.liten h1, #lobby.liten .under, #lobby.liten #lank { display: none; }
   #lobby.liten #qr svg, #lobby.liten #qr img { width: 110px; height: 110px; }
   #lobby.liten #qr { padding: 6px; border-radius: 12px; }
   #lobby.liten #kod { font-size: 22px; letter-spacing: 5px; margin-top: 4px; }
@@ -66,6 +71,7 @@
 <body>
 <canvas id="spel"></canvas>
 <div id="hud"></div>
+<button id="ljudKnapp" class="syns">🔇 Klicka för ljud</button>
 <div id="lobby">
   <div class="kort">
     <h1>Tuta &amp; Kör!</h1>
@@ -74,7 +80,6 @@
     <div id="kod">····</div>
     <div id="lank"></div>
     <div id="status">Ansluter…</div>
-    <div id="ljud">🔊 Klicka här på skärmen för att slå på ljudet</div>
   </div>
 </div>
 <div id="resultat">
