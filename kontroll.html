@@ -13,7 +13,9 @@
   html, body { margin: 0; height: 100%; overflow: hidden; touch-action: none; overscroll-behavior: none;
     font-family: "Trebuchet MS", "Arial Rounded MT Bold", system-ui, sans-serif; color: #3b2c4a;
     background: var(--farg, #ffd166); transition: background .4s; }
-  .vy { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center;
+  #rot { position: fixed; left: 50%; top: 50%; width: 100vw; height: 100vh; transform: translate(-50%, -50%);
+    transition: transform .25s ease; }
+  .vy { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center;
     justify-content: center; gap: 18px; padding: env(safe-area-inset-top) 20px env(safe-area-inset-bottom); text-align: center; }
   .vy.aktiv { display: flex; }
   h1 { font-size: 44px; margin: 0; color: #ef476f; text-shadow: 0 3px 0 #fff; }
@@ -41,18 +43,20 @@
   .pil { width: 22vmin; height: 22vmin; border-radius: 6vmin; border: 1.2vmin solid #fff; font-size: 12vmin;
     background: rgba(255,255,255,.35); color: #3b2c4a; font-weight: bold; }
   .pil.tryckt { background: #fff; }
-  #verktyg { position: fixed; top: calc(env(safe-area-inset-top) + 8px); right: 10px; display: flex; gap: 8px; }
+  #verktyg { position: absolute; top: calc(env(safe-area-inset-top) + 8px); right: 10px; display: flex; gap: 8px; }
   #verktyg button { font: inherit; font-size: 14px; border: 0; border-radius: 999px; padding: 8px 12px;
     background: rgba(255,255,255,.7); color: #3b2c4a; }
-  #info { position: fixed; bottom: calc(env(safe-area-inset-bottom) + 8px); left: 0; right: 0; text-align: center;
+  #info { position: absolute; bottom: calc(env(safe-area-inset-bottom) + 8px); left: 0; right: 0; text-align: center;
     font-size: 15px; opacity: .75; }
-  @media (orientation: portrait) {
-    #spel { flex-direction: column; }
-    #ansikte { width: 34vh; height: 34vh; } #tuta { width: 34vh; height: 34vh; font-size: 8vh; }
+  #info.viktig { opacity: 1; font-size: 22px; font-weight: bold; }
+  #rot.portratt #spel { flex-direction: column; }
+  @media all {
+    #rot.portratt #ansikte { width: 34vmax; height: 34vmax; } #rot.portratt #tuta { width: 34vmax; height: 34vmax; font-size: 8vmax; }
   }
 </style>
 </head>
 <body>
+<div id="rot">
 
 <section id="start" class="vy aktiv">
   <h1>Tuta &amp; Kör!</h1>
@@ -99,6 +103,8 @@
   <p id="felText"></p>
   <button id="igen" class="stor-knapp">Försök igen</button>
 </section>
+
+</div>
 
 <script src="lib/peerjs.min.js"></script>
 <script src="kontroll.js"></script>

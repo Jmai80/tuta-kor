@@ -8,6 +8,8 @@ const MAX_SPELARE = 4;
 const BANBREDD = 15;
 const VARLD = { x: 125, z: 92 };          // halva världens storlek
 const BIL_R = 2.1;
+const ANTAL_VARV = 3;
+const MEDALJ = ['', '🥇', '🥈', '🥉', '🏅'];
 
 const DJUR = [
   { typ: 'nyckelpiga', namn: 'Nyckelpigan', farg: '#ef476f', tut: 520 },
@@ -316,8 +318,17 @@ function byggBil(djur) {
   bubbla.position.y = 5.4; bubbla.visible = false; bubbla.renderOrder = 10;
   bil.add(bubbla);
 
+  // pokal som svävar över bilen när man gått i mål
+  const pc = document.createElement('canvas'); pc.width = pc.height = 128;
+  const pg = pc.getContext('2d'); pg.font = '100px serif'; pg.textAlign = 'center'; pg.textBaseline = 'middle';
+  pg.fillText('🏆', 64, 70);
+  const ptex = new THREE.CanvasTexture(pc); ptex.colorSpace = THREE.SRGBColorSpace;
+  const pokal = new THREE.Sprite(new THREE.SpriteMaterial({ map: ptex, depthTest: false }));
+  pokal.scale.set(2.6, 2.6, 1); pokal.position.y = 5; pokal.visible = false; pokal.renderOrder = 9;
+  bil.add(pokal);
+
   scen.add(bil);
-  return { bil, kaross, hjul, rorligt, bubbla };
+  return { bil, kaross, hjul, rorligt, bubbla, pokal };
 }
 
 // ---------- Ljud ----------
@@ -346,10 +357,51 @@ const ljudEffekt = {
   boing: () => ton(420, 0, 0.25, 'sine', 0.2, 140),
   hej: () => [523, 659, 784, 1047].forEach((f, i) => ton(f, i * 0.1, 0.25, 'triangle', 0.2)),
   varv: () => [784, 988, 1175, 1568, 1175, 1568].forEach((f, i) => ton(f, i * 0.09, 0.2, 'triangle', 0.18)),
+  mal: () => [523, 659, 784, 1047, 0, 784, 1047, 1319, 1568].forEach((f, i) => f && ton(f, i * 0.12, i === 8 ? 0.8 : 0.22, 'triangle', 0.22)),
+  pip: () => ton(440, 0, 0.25, 'square', 0.1),
+  kor: () => { ton(880, 0, 0.6, 'square', 0.1); ton(1320, 0, 0.6, 'triangle', 0.12); },
 };
 
 // ---------- Spelare ----------
 const spelare = new Map();   // klientId -> spelare
+
+// loppets läge: 'vantar' (tuta för att starta), 'nedrakning', 'kor', 'slut' (resultat)
+let lage = 'vantar', lageTid = 0, antalIMal = 0, slutOm = -1, senastPip = -1;
+
+function stallPaStart(s) {
+  const index = DJUR.indexOf(s.djur);
+  const bi = (N - 10 - Math.floor(index / 2) * 12) % N, p = banPunkter[bi], r = banRiktning[bi];
+  const sid = (index % 2 ? 1 : -1) * 3.2;
+  s.x = p.x - r.z * sid; s.z = p.z + r.x * sid; s.vinkel = Math.atan2(r.z, r.x);
+  s.fart = 0; s.banIndex = bi; s.framsteg = bi - N;     // negativt = före mållinjen
+  s.varv = 0; s.klar = false; s.placering = 0; s.varvTid = 0; s.malTid = 0;
+  s.kameraKlar = false;
+}
+
+function skickaAlla(data) { for (const s of spelare.values()) skicka(s, data); }
+function sattLage(nytt) { lage = nytt; lageTid = 0; senastPip = -1; skickaAlla({ t: 'lage', lage }); }
+
+function startaNedrakning() { sattLage('nedrakning'); }
+
+function nyttLopp() {
+  for (const s of spelare.values()) { stallPaStart(s); s.stjarnor = 0; }
+  for (const st of stjarnor) placeraStjarna(st);
+  antalIMal = 0; slutOm = -1;
+  document.getElementById('resultat').classList.remove('syns');
+  uppdateraHud();
+  startaNedrakning();
+}
+
+function visaResultat() {
+  sattLage('slut');
+  const lista = [...spelare.values()].sort((a, b) =>
+    (a.klar ? a.placering : 99) - (b.klar ? b.placering : 99) || (b.framsteg + b.varv * N) - (a.framsteg + a.varv * N));
+  document.getElementById('resultatLista').innerHTML = lista.map((s, i) => `
+    <li><span class="medalj">${MEDALJ[i + 1] || '🏅'}</span>
+    <span class="prick" style="background:${s.djur.farg}"></span>
+    <span class="namn">${s.djur.namn}</span><span class="poang">⭐ ${s.stjarnor}</span></li>`).join('');
+  document.getElementById('resultat').classList.add('syns');
+}
 
 function laggTillSpelare(klientId, conn) {
   if (spelare.has(klientId)) {
@@ -361,17 +413,13 @@ function laggTillSpelare(klientId, conn) {
   if (spelare.size >= MAX_SPELARE) return null;
   const upptagna = new Set([...spelare.values()].map(s => s.djur.typ));
   const djur = DJUR.find(d => !upptagna.has(d.typ));
-  const index = DJUR.indexOf(djur);
-  // startplats strax bakom mållinjen
-  const bi = (N - 10 - Math.floor(index / 2) * 12) % N, p = banPunkter[bi], r = banRiktning[bi];
-  const sid = (index % 2 ? 1 : -1) * 3.2;
   const s = {
     id: klientId, conn, djur, modell: byggBil(djur),
-    x: p.x - r.z * sid, z: p.z + r.x * sid, vinkel: Math.atan2(r.z, r.x),
-    styr: 0, malStyr: 0, fart: 0, stjarnor: 0, varv: 0, banIndex: bi, framsteg: 0,
+    styr: 0, malStyr: 0, stjarnor: 0,
     tutTid: 0, stuns: 0, borta: false, bortaTid: 0, tid: Math.random() * 10,
-    kamera: new THREE.PerspectiveCamera(68, 1, 0.5, 600), kameraKlar: false,
+    kamera: new THREE.PerspectiveCamera(68, 1, 0.5, 600),
   };
+  stallPaStart(s);
   spelare.set(klientId, s);
   ljudEffekt.hej();
   for (let i = 0; i < 30; i++) partikel(s.x, 2, s.z, djur.farg);
@@ -386,7 +434,11 @@ function taBortSpelare(s) {
 }
 
 function skicka(s, data) { try { if (s.conn && s.conn.open) s.conn.send(data); } catch (e) {} }
-function tuta(s) { s.tutTid = 0.9; ljudEffekt.tut(s.djur.tut); }
+function tuta(s) {
+  s.tutTid = 0.9; ljudEffekt.tut(s.djur.tut);
+  if (lage === 'vantar') startaNedrakning();
+  else if (lage === 'slut' && lageTid > 2) nyttLopp();
+}
 
 // ---------- Stjärnor ----------
 const stjarnGeo = (() => {
@@ -449,6 +501,17 @@ function partikel(x, y, z, farg) {
 // ---------- Uppdatering ----------
 const MAXFART = 21;
 function uppdatera(dt, tid) {
+  lageTid += dt;
+  if (lage === 'nedrakning') {
+    const sek = Math.floor(lageTid);
+    if (sek !== senastPip && sek < 3) { senastPip = sek; ljudEffekt.pip(); }
+    if (lageTid >= 3) { sattLage('kor'); ljudEffekt.kor(); }
+  }
+  const aktiva = [...spelare.values()].filter(s => !s.borta);
+  if (lage === 'kor' && slutOm < 0 && aktiva.length && aktiva.every(s => s.klar)) slutOm = 3;
+  if (slutOm >= 0) { slutOm -= dt; if (slutOm < 0) visaResultat(); }
+  if (!spelare.size && lage !== 'vantar') { sattLage('vantar'); document.getElementById('resultat').classList.remove('syns'); }
+
   for (const s of [...spelare.values()]) {
     s.tid += dt;
     if (s.borta) {
@@ -459,24 +522,34 @@ function uppdatera(dt, tid) {
     }
     const { index, avstand } = narmasteBanPunkt(s.x, s.z);
     const paVag = avstand < H + 1;
-    const malFart = s.borta ? 0 : (paVag ? MAXFART : 13);
+    const malFart = (s.borta || lage !== 'kor') ? 0 : (paVag ? MAXFART : 13);
     s.fart += (malFart - s.fart) * mjuk(dt, s.borta ? 3 : 1.5);
     s.vinkel += s.styr * 1.9 * dt * Math.min(1, s.fart / 8);
     s.x += Math.cos(s.vinkel) * s.fart * dt;
     s.z += Math.sin(s.vinkel) * s.fart * dt;
     s.tutTid = Math.max(0, s.tutTid - dt);
+    s.varvTid = Math.max(0, s.varvTid - dt);
+    if (s.klar) s.malTid += dt;
     s.stuns = Math.max(0, s.stuns - dt * 2.5);
 
     // varv: räkna hur långt längs banan man kommit
     let steg = index - s.banIndex;
     if (steg > N / 2) steg -= N;
     if (steg < -N / 2) steg += N;
-    if (Math.abs(steg) < 60) s.framsteg += steg;
+    if (steg > -60 && steg < 140) s.framsteg += steg;     // stora hopp = genväg över gräset, räknas inte
     s.banIndex = index;
-    if (s.framsteg >= N) {
+    if (lage === 'kor' && s.framsteg >= N) {
       s.framsteg -= N; s.varv++;
-      ljudEffekt.varv();
-      for (let i = 0; i < 40; i++) partikel(s.x, 3, s.z, ['#ef476f', '#ffd43b', '#4cc9f0', '#3ccf8e'][i % 4]);
+      if (!s.klar && s.varv >= ANTAL_VARV) {
+        s.klar = true; s.placering = ++antalIMal; s.malTid = 0;
+        ljudEffekt.mal();
+        for (let i = 0; i < 90; i++) partikel(s.x, 3, s.z, ['#ef476f', '#ffd43b', '#4cc9f0', '#3ccf8e', '#ffffff'][i % 5]);
+        skicka(s, { t: 'mal', placering: s.placering });
+      } else if (!s.klar) {
+        s.varvTid = 2;
+        ljudEffekt.varv();
+        for (let i = 0; i < 40; i++) partikel(s.x, 3, s.z, ['#ef476f', '#ffd43b', '#4cc9f0', '#3ccf8e'][i % 4]);
+      }
       skicka(s, { t: 'varv', n: s.varv });
       uppdateraHud();
     }
@@ -538,6 +611,8 @@ function uppdatera(dt, tid) {
       else a.rotation.y = Math.sin(s.tid * 7 + a.position.z) * 0.25;
     }
     m.bubbla.visible = s.tutTid > 0;
+    m.pokal.visible = s.klar && !m.bubbla.visible;
+    if (m.pokal.visible) m.pokal.position.y = 5 + Math.sin(s.tid * 3) * 0.3;
     if (s.tutTid > 0) {
       const t = 0.9 - s.tutTid, pop = Math.min(1, t * 8) * (1 + Math.sin(t * 25) * 0.06);
       m.bubbla.scale.set(4.2 * pop, 2.46 * pop, 1);
@@ -607,6 +682,7 @@ function rita(dt, tid) {
 
   const nyckel = rutor.map(r => r.join(',')).join('|') + aktiva.map(s => s.id).join();
   if (nyckel !== hudNyckel) { hudNyckel = nyckel; placeraHud(aktiva, rutor); }
+  visaMeddelanden();
 }
 
 // ---------- HUD och lobby ----------
@@ -617,10 +693,11 @@ function uppdateraHud() {
   for (const s of spelare.values()) {
     if (s.borta) continue;
     const el = document.createElement('div');
-    el.className = 'spelare'; el.dataset.id = s.id;
-    el.innerHTML = `<span class="prick" style="background:${s.djur.farg}"></span>⭐ ${s.stjarnor}` +
-      (s.varv ? `<span class="varv">🏁 ${s.varv}</span>` : '');
+    el.className = 'ruta'; el.dataset.id = s.id;
+    el.innerHTML = `<div class="spelare"><span class="prick" style="background:${s.djur.farg}"></span>⭐ ${s.stjarnor}` +
+      `<span class="varv">🏁 ${Math.min(s.varv, ANTAL_VARV)}/${ANTAL_VARV}</span></div><div class="meddelande"></div>`;
     hud.appendChild(el);
+    s.hudMeddelande = el.querySelector('.meddelande'); s.hudText = null;
   }
   hudNyckel = '';
   const aktiva = [...spelare.values()].filter(s => !s.borta).length;
@@ -632,9 +709,30 @@ function placeraHud(aktiva, rutor) {
     const el = hud.querySelector(`[data-id="${CSS.escape(s.id)}"]`);
     if (!el || !rutor[i]) return;
     const [x, y, w, hh] = rutor[i];
-    el.style.left = (x + w / 2) + 'px';
-    el.style.top = (innerHeight - y - hh + 12) + 'px';
+    Object.assign(el.style, { left: x + 'px', top: (innerHeight - y - hh) + 'px', width: w + 'px', height: hh + 'px' });
   });
+}
+
+function meddelandeFor(s) {
+  if (lage === 'vantar') return '📯 Tuta för att starta!';
+  if (lage === 'nedrakning') return String(3 - Math.floor(lageTid));
+  if (lage !== 'kor') return '';
+  if (s.klar) return s.malTid < 4 ? `${MEDALJ[s.placering] || '🏅'} MÅL!` : '';
+  if (lageTid < 1) return 'KÖR!';
+  if (s.varvTid > 0) return s.varv === ANTAL_VARV - 1 ? 'Sista varvet!' : `Varv ${s.varv + 1}!`;
+  return '';
+}
+function visaMeddelanden() {
+  for (const s of spelare.values()) {
+    if (!s.hudMeddelande) continue;
+    const text = meddelandeFor(s);
+    if (text === s.hudText) continue;
+    s.hudText = text;
+    const el = s.hudMeddelande;
+    el.textContent = text;
+    el.style.color = s.djur.farg;
+    el.classList.remove('pop'); void el.offsetWidth; if (text) el.classList.add('pop');
+  }
 }
 
 function sattStatus(text) { document.getElementById('status').textContent = text; }
@@ -674,7 +772,8 @@ function startaNat() {
       if (data.t === 'hej') {
         s = laggTillSpelare(String(data.id || conn.peer).slice(0, 40), conn);
         if (!s) { conn.send({ t: 'fullt' }); setTimeout(() => conn.close(), 500); return; }
-        conn.send({ t: 'du', typ: s.djur.typ, namn: s.djur.namn, farg: s.djur.farg, stjarnor: s.stjarnor });
+        conn.send({ t: 'du', typ: s.djur.typ, namn: s.djur.namn, farg: s.djur.farg, stjarnor: s.stjarnor,
+          varv: s.varv, placering: s.placering, lage, antalVarv: ANTAL_VARV });
       } else if (!s) {
         return;
       } else if (data.t === 's') {
@@ -721,7 +820,7 @@ addEventListener('resize', anpassaStorlek);
 anpassaStorlek();
 startaNat();
 
-Object.assign(window, { spelare, laggTillSpelare, tuta });   // för felsökning i konsolen
+Object.assign(window, { spelare, laggTillSpelare, tuta, nyttLopp, N, hamtaLage: () => lage });   // för felsökning i konsolen
 
 let senast = performance.now();
 function loop(nu) {

@@ -14,6 +14,49 @@ if (rum.length !== 4) $('kodRuta').style.display = '';
 function visa(vy) { document.querySelectorAll('.vy').forEach(v => v.classList.toggle('aktiv', v.id === vy)); }
 function fel(text) { $('felText').textContent = text; visa('fel'); }
 
+// ---------- Låst liggande läge ----------
+// En webbsida kan inte låsa skärmen på iPhone. I stället bestämmer vi vid start hur
+// telefonen hålls ("hallVinkel") och använder det hela tiden:
+//  - styrningen räknas alltid i det läget, så den hoppar inte om skärmen vänder sig
+//  - om skärmen ändå vänder sig vrider vi tillbaka sidan med CSS så den står rätt
+let hallVinkel = null;      // 0 = stående, 90/270 = liggande (samma skala som skärmens vinkel)
+let senastUpp = null;       // senaste "upp"-riktning i telefonens koordinater
+
+function normVinkel(v) { return ((Math.round(v / 90) * 90) % 360 + 360) % 360; }
+function skarmVinkel() {
+  if (screen.orientation && typeof screen.orientation.angle === 'number') return normVinkel(screen.orientation.angle);
+  return normVinkel(typeof window.orientation === 'number' ? window.orientation : 0);
+}
+
+function valjHallning() {
+  const skarm = skarmVinkel();
+  if (skarm % 180 !== 0 || !senastUpp) {
+    hallVinkel = skarm;          // skärmen ligger redan ner: lita på den
+  } else {
+    // skärmen står upp (t.ex. rotationslås på): se efter hur telefonen faktiskt hålls
+    const { ux, uy } = senastUpp;
+    if (Math.abs(ux) > 0.45 && Math.abs(ux) > Math.abs(uy)) hallVinkel = ux > 0 ? 90 : 270;
+    else hallVinkel = skarm;
+  }
+  vridSidan();
+}
+
+function vridSidan() {
+  const rot = $('rot');
+  const hall = hallVinkel === null ? skarmVinkel() : hallVinkel;
+  const r = normVinkel(hall - skarmVinkel());
+  const b = innerWidth, h = innerHeight, tvars = r % 180 !== 0;
+  rot.style.width = (tvars ? h : b) + 'px';
+  rot.style.height = (tvars ? b : h) + 'px';
+  rot.style.transform = `translate(-50%, -50%) rotate(${r === 270 ? -90 : r}deg)`;
+  rot.classList.toggle('portratt', tvars ? b > h : h > b);
+}
+function vridSnart() { vridSidan(); setTimeout(vridSidan, 250); setTimeout(vridSidan, 700); }
+addEventListener('resize', vridSnart);
+addEventListener('orientationchange', vridSnart);
+if (screen.orientation && screen.orientation.addEventListener) screen.orientation.addEventListener('change', vridSnart);
+vridSidan();
+
 // ---------- Styrning ----------
 let styr = 0;               // -1 (vänster) … 1 (höger)
 let raLutning = null;       // senaste rå-värdet från sensorn
@@ -23,21 +66,17 @@ let lage = 'luta';          // 'luta' eller 'knappar'
 let fickSensor = false;
 let pilVarde = 0;
 
-function skarmVinkel() {
-  if (screen.orientation && typeof screen.orientation.angle === 'number') return screen.orientation.angle;
-  return typeof window.orientation === 'number' ? window.orientation : 0;
-}
-
 function narOrientering(e) {
   if (e.beta == null || e.gamma == null) return;
   fickSensor = true;
   const b = e.beta * Math.PI / 180, g = e.gamma * Math.PI / 180;
   // "upp"-riktningen uttryckt i telefonens egna koordinater
   const ux = -Math.sin(g) * Math.cos(b), uy = Math.sin(b);
-  const v = skarmVinkel() * Math.PI / 180;
-  // skärmens högerriktning i telefonens koordinater
-  const hx = Math.cos(v), hy = -Math.sin(v);
-  raLutning = -(ux * hx + uy * hy);          // > 0 när högra kanten lutar nedåt
+  senastUpp = { ux, uy };
+  if (hallVinkel === null) valjHallning();
+  const v = hallVinkel * Math.PI / 180;
+  const hx = Math.cos(v), hy = -Math.sin(v);  // högerriktningen för den som håller telefonen
+  raLutning = -(ux * hx + uy * hy);           // > 0 när högra kanten lutar nedåt
   if (nollPunkt === null) nollPunkt = raLutning;
 }
 
@@ -49,15 +88,29 @@ function beraknaStyr() {
   return Math.max(-1, Math.min(1, v));
 }
 
+// ---------- Texter på skärmen ----------
+let spelLage = 'vantar', varv = 0, antalVarv = 3, stjarnor = 0, placering = 0;
+const MEDALJ = ['', '🥇', '🥈', '🥉', '🏅'];
+function uppdateraText() {
+  let info;
+  if (spelLage === 'vantar') info = '📯 Tryck på TUTA för att starta!';
+  else if (spelLage === 'nedrakning') info = 'Gör dig redo…';
+  else if (spelLage === 'slut') info = '📯 Tryck på TUTA för att köra igen!';
+  else if (placering) info = (MEDALJ[placering] || '🏅') + ' I mål! Bra kört!';
+  else info = lage === 'knappar' ? 'Håll in pilarna för att svänga' : 'Luta mobilen för att svänga';
+  $('info').textContent = info;
+  $('info').classList.toggle('viktig', spelLage !== 'kor' || !!placering);
+  $('stjarnor').textContent = `⭐ ${stjarnor}   🏁 ${Math.min(varv, antalVarv)}/${antalVarv}`;
+}
+
 function sattLage(nytt) {
   lage = nytt;
   $('pilar').classList.toggle('syns', lage === 'knappar');
   $('lage').textContent = lage === 'knappar' ? 'Luta' : 'Knappar';
-  $('info').textContent = lage === 'knappar' ? 'Håll in pilarna för att svänga' : 'Luta mobilen för att svänga';
   $('rakt').style.display = $('byt').style.display = lage === 'knappar' ? 'none' : '';
+  uppdateraText();
 }
 
-// pilknappar
 document.querySelectorAll('.pil').forEach(knapp => {
   const ned = e => { e.preventDefault(); pilVarde = Number(knapp.dataset.v); knapp.classList.add('tryckt'); };
   const upp = e => { e.preventDefault(); if (pilVarde === Number(knapp.dataset.v)) pilVarde = 0; knapp.classList.remove('tryckt'); };
@@ -67,7 +120,7 @@ document.querySelectorAll('.pil').forEach(knapp => {
   knapp.addEventListener('pointerleave', upp);
 });
 
-$('rakt').onclick = () => { nollPunkt = raLutning; };
+$('rakt').onclick = () => { nollPunkt = null; hallVinkel = null; };   // nästa sensorvärde blir "rakt fram"
 $('byt').onclick = () => { omvand = !omvand; lagra('tutakor-omvand', omvand ? '1' : '0'); };
 $('lage').onclick = () => sattLage(lage === 'luta' ? 'knappar' : 'luta');
 
@@ -93,12 +146,25 @@ function anslut() {
         clearTimeout(timeout);
         document.documentElement.style.setProperty('--farg', data.farg);
         document.querySelector('meta[name=theme-color]').content = data.farg;
-        $('stjarnor').textContent = '⭐ ' + (data.stjarnor || 0);
+        stjarnor = data.stjarnor || 0; varv = data.varv || 0; placering = data.placering || 0;
+        if (data.antalVarv) antalVarv = data.antalVarv;
+        if (data.lage) spelLage = data.lage;
+        uppdateraText();
         visa('spel');
       } else if (data.t === 'stjarnor') {
-        $('stjarnor').textContent = '⭐ ' + data.n;
+        stjarnor = data.n; uppdateraText();
         $('stjarnor').classList.remove('pop'); void $('stjarnor').offsetWidth; $('stjarnor').classList.add('pop');
         if (navigator.vibrate) navigator.vibrate([40, 40, 40]);
+      } else if (data.t === 'varv') {
+        varv = data.n; uppdateraText();
+        if (navigator.vibrate) navigator.vibrate(120);
+      } else if (data.t === 'mal') {
+        placering = data.placering; uppdateraText();
+        if (navigator.vibrate) navigator.vibrate([80, 60, 80, 60, 200]);
+      } else if (data.t === 'lage') {
+        spelLage = data.lage;
+        if (spelLage === 'nedrakning') { varv = 0; stjarnor = 0; placering = 0; }
+        uppdateraText();
       } else if (data.t === 'fullt') {
         clearTimeout(timeout);
         fel('Det är redan fullt med bilar. Vänta tills någon är klar!');
@@ -116,7 +182,7 @@ function anslut() {
 // skicka styrningen ca 30 gånger i sekunden
 setInterval(() => {
   styr = beraknaStyr();
-  $("ansikte").style.transform = `rotate(${styr * 70}deg)`;
+  $('ansikte').style.transform = `rotate(${styr * 70}deg)`;
   const nu = performance.now();
   if (Math.abs(styr - senastSkickat) > 0.02 || nu - senastSkickTid > 300) {
     skicka({ t: 's', v: Math.round(styr * 100) / 100 });
@@ -135,9 +201,8 @@ tutKnapp.addEventListener('pointerdown', e => {
 ['pointerup', 'pointercancel', 'pointerleave'].forEach(h => tutKnapp.addEventListener(h, () => tutKnapp.classList.remove('tryckt')));
 
 // ---------- Håll skärmen vaken ----------
-let vakenLas = null;
 async function hallVaken() {
-  try { if ('wakeLock' in navigator && document.visibilityState === 'visible') vakenLas = await navigator.wakeLock.request('screen'); } catch (e) {}
+  try { if ('wakeLock' in navigator && document.visibilityState === 'visible') await navigator.wakeLock.request('screen'); } catch (e) {}
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') hallVaken(); });
 
@@ -154,12 +219,13 @@ $('startKnapp').onclick = async () => {
       if (svar !== 'granted') sattLage('knappar');
     }
   } catch (e) { sattLage('knappar'); }
-  addEventListener('deviceorientation', narOrientering);
-  setTimeout(() => { if (!fickSensor) sattLage('knappar'); }, 1500);
-
   hallVaken();
-  try { if (document.documentElement.requestFullscreen && !/iPhone|iPad/.test(navigator.userAgent)) await document.documentElement.requestFullscreen(); } catch (e) {}
+  // Android: helskärm + riktigt lås av skärmen. iPhone stödjer inte detta, där sköter vridSidan() det.
+  try { if (document.documentElement.requestFullscreen && !/iPhone|iPad|Macintosh/.test(navigator.userAgent)) await document.documentElement.requestFullscreen(); } catch (e) {}
   try { if (screen.orientation && screen.orientation.lock) await screen.orientation.lock('landscape'); } catch (e) {}
+  // lyssna på lutningen först nu, så att hållningen bestäms när skärmen har lagt sig
+  setTimeout(() => addEventListener('deviceorientation', narOrientering), 300);
+  setTimeout(() => { if (!fickSensor) sattLage('knappar'); }, 1800);
   anslut();
 };
 $('igen').onclick = () => { nollPunkt = null; anslut(); };

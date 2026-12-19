@@ -12,6 +12,12 @@
   canvas { display: block; width: 100vw; height: 100vh; }
 
   #hud { position: fixed; inset: 0; pointer-events: none; }
+  .ruta { position: absolute; overflow: hidden; }
+  .meddelande { position: absolute; left: 0; right: 0; top: 38%; text-align: center; font-weight: 900;
+    font-size: min(13vw, 15vh); line-height: 1; -webkit-text-stroke: .06em #fff; paint-order: stroke fill;
+    text-shadow: 0 .08em 0 rgba(0,0,0,.18); }
+  .meddelande.pop { animation: meddelandePop .45s cubic-bezier(.3,1.6,.5,1); }
+  @keyframes meddelandePop { from { transform: scale(.3); opacity: 0; } to { transform: scale(1); opacity: 1; } }
   .spelare { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; background: rgba(255,255,255,.88);
     border-radius: 999px; padding: 6px 16px 6px 6px; font-size: 26px; font-weight: bold;
     box-shadow: 0 4px 0 rgba(0,0,0,.12); transition: opacity .3s; }
@@ -42,6 +48,19 @@
   #lobby.liten #kod { font-size: 22px; letter-spacing: 5px; margin-top: 4px; }
   #lobby.liten #status { font-size: 13px; margin-top: 2px; }
   #lobby.full { display: none; }
+
+  #resultat { position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    background: rgba(255,255,255,.25); }
+  #resultat.syns { display: flex; }
+  #resultat .kort { background: #fffaf0; border-radius: 36px; padding: 28px 48px; text-align: center;
+    box-shadow: 0 10px 0 rgba(0,0,0,.15); animation: meddelandePop .5s cubic-bezier(.3,1.6,.5,1); }
+  #resultat h2 { margin: 0 0 14px; font-size: 60px; color: #ef476f; text-shadow: 0 4px 0 #ffd166; }
+  #resultatLista { list-style: none; padding: 0; margin: 0 0 16px; }
+  #resultatLista li { display: flex; align-items: center; gap: 14px; font-size: 34px; font-weight: bold; padding: 6px 0; }
+  #resultatLista .medalj { font-size: 46px; width: 56px; }
+  #resultatLista .prick { width: 34px; height: 34px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 0 0 2px rgba(0,0,0,.15); }
+  #resultatLista .namn { flex: 1; text-align: left; min-width: 220px; }
+  #resultat p { font-size: 26px; margin: 0; }
 </style>
 </head>
 <body>
@@ -56,6 +75,13 @@
     <div id="lank"></div>
     <div id="status">Ansluter…</div>
     <div id="ljud">🔊 Klicka här på skärmen för att slå på ljudet</div>
+  </div>
+</div>
+<div id="resultat">
+  <div class="kort">
+    <h2>Alla i mål! 🎉</h2>
+    <ol id="resultatLista"></ol>
+    <p>📯 Tuta för att köra igen!</p>
   </div>
 </div>
 <script src="lib/peerjs.min.js"></script>

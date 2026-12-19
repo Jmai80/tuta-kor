@@ -4,6 +4,7 @@ Ett gulligt 3D-racingspel för små barn. Den stora skärmen (dator eller TV) vi
 med kameran bakom bilen, och varje mobil eller iPad blir en ratt med en jättestor **TUTA!**-knapp.
 Flera spelare får delad skärm.
 
+- Tuta för att starta, 3-2-1-KÖR! Först till 3 varv, alla får en medalj i mål
 - Bilen kör av sig själv, man lutar bara mobilen för att svänga
 - Samla stjärnor, krocka mjukt med träd och kompisar, ingen kan förlora
 - Upp till 4 spelare: Nyckelpigan, Grodan, Biet och Valen
@@ -13,6 +14,8 @@ Flera spelare får delad skärm.
 1. Öppna spelet på den stora skärmen: <https://jmai80.github.io/tuta-kor/>
 2. Skanna QR-koden med mobilen (eller gå till `kontroll.html` och skriv koden).
 3. Tryck **Kör!**, håll mobilen på tvären som en ratt och luta för att svänga.
+   Kontrollen kommer ihåg hur du höll mobilen när du startade, så den slutar inte fungera
+   om skärmen vänder sig. På iPhone blir det allra lugnast med rotationslåset påslaget.
 
 Klicka en gång på den stora skärmen för att slå på ljudet.
 Utan mobil kan man testa med **piltangenterna** och **mellanslag** (tuta).
