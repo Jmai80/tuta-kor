@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#ffd166">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🚗</text></svg>">
+<title>Tuta &amp; Kör – kontroll</title>
+<style>
+  * { box-sizing: border-box; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+      -webkit-tap-highlight-color: transparent; }
+  html, body { margin: 0; height: 100%; overflow: hidden; touch-action: none; overscroll-behavior: none;
+    font-family: "Trebuchet MS", "Arial Rounded MT Bold", system-ui, sans-serif; color: #3b2c4a;
+    background: var(--farg, #ffd166); transition: background .4s; }
+  .vy { position: fixed; inset: 0; display: none; flex-direction: column; align-items: center;
+    justify-content: center; gap: 18px; padding: env(safe-area-inset-top) 20px env(safe-area-inset-bottom); text-align: center; }
+  .vy.aktiv { display: flex; }
+  h1 { font-size: 44px; margin: 0; color: #ef476f; text-shadow: 0 3px 0 #fff; }
+  p { font-size: 20px; margin: 0; }
+  .stor-knapp { font: inherit; font-size: 34px; font-weight: bold; border: 0; border-radius: 999px;
+    padding: 22px 48px; background: #ef476f; color: #fff; box-shadow: 0 8px 0 #b8325a; }
+  .stor-knapp:active { transform: translateY(6px); box-shadow: 0 2px 0 #b8325a; }
+  input { font: inherit; font-size: 44px; width: 220px; text-align: center; letter-spacing: 10px;
+    text-transform: uppercase; border: 4px solid #fff; border-radius: 20px; padding: 8px; }
+
+  /* Spelvyn */
+  #spel { flex-direction: row; gap: 4vmin; justify-content: space-around; }
+  #vanster { display: flex; flex-direction: column; align-items: center; gap: 2vmin; }
+  #ansikte { width: 38vmin; height: 38vmin; border-radius: 50%; background: rgba(255,255,255,.35);
+    border: 1.5vmin solid #fff; position: relative; transition: transform .08s linear; }
+  #ansikte .oga { position: absolute; top: 30%; width: 22%; height: 22%; background: #fff; border-radius: 50%; }
+  #ansikte .oga::after { content: ""; position: absolute; width: 55%; height: 55%; background: #3b2c4a;
+    border-radius: 50%; left: 30%; top: 22%; }
+  #ansikte .oga.v { left: 20%; } #ansikte .oga.h { right: 20%; }
+  #ansikte .mun { position: absolute; left: 32%; top: 55%; width: 36%; height: 18%;
+    border: 1.2vmin solid #3b2c4a; border-top: 0; border-radius: 0 0 999px 999px; }
+  #stjarnor { font-size: 7vmin; font-weight: bold; background: rgba(255,255,255,.8); border-radius: 999px;
+    padding: .5vmin 3vmin; }
+  #stjarnor.pop { animation: pop .4s; }
+  @keyframes pop { 50% { transform: scale(1.4); } }
+  #tuta { width: 52vmin; height: 52vmin; border-radius: 50%; border: 2vmin solid #fff; font: inherit;
+    font-size: 12vmin; font-weight: bold; color: #fff; background: #ef476f; box-shadow: 0 2.5vmin 0 rgba(0,0,0,.25); }
+  #tuta:active, #tuta.tryckt { transform: translateY(2vmin) scale(.97); box-shadow: 0 .5vmin 0 rgba(0,0,0,.25); }
+  #pilar { display: none; gap: 3vmin; }
+  #pilar.syns { display: flex; }
+  .pil { width: 22vmin; height: 22vmin; border-radius: 6vmin; border: 1.2vmin solid #fff; font-size: 12vmin;
+    background: rgba(255,255,255,.35); color: #3b2c4a; font-weight: bold; }
+  .pil.tryckt { background: #fff; }
+  #verktyg { position: fixed; top: calc(env(safe-area-inset-top) + 8px); right: 10px; display: flex; gap: 8px; }
+  #verktyg button { font: inherit; font-size: 14px; border: 0; border-radius: 999px; padding: 8px 12px;
+    background: rgba(255,255,255,.7); color: #3b2c4a; }
+  #info { position: fixed; bottom: calc(env(safe-area-inset-bottom) + 8px); left: 0; right: 0; text-align: center;
+    font-size: 15px; opacity: .75; }
+  @media (orientation: portrait) {
+    #spel { flex-direction: column; }
+    #ansikte { width: 30vh; height: 30vh; } #tuta { width: 34vh; height: 34vh; font-size: 8vh; }
+  }
+</style>
+</head>
+<body>
+
+<section id="start" class="vy aktiv">
+  <h1>Tuta &amp; Kör!</h1>
+  <div id="kodRuta" style="display:none">
+    <p>Skriv koden som syns på den stora skärmen:</p>
+    <p><input id="kodInput" maxlength="4" autocomplete="off" autocapitalize="characters"></p>
+  </div>
+  <button id="startKnapp" class="stor-knapp">Kör! 🚗</button>
+  <p id="startInfo">Håll mobilen på tvären som en ratt.</p>
+</section>
+
+<section id="ansluter" class="vy">
+  <h1>🚗💨</h1>
+  <p id="anslutText">Ansluter…</p>
+</section>
+
+<section id="spel" class="vy">
+  <div id="vanster">
+    <div id="ansikte"><div class="oga v"></div><div class="oga h"></div><div class="mun"></div></div>
+    <div id="stjarnor">⭐ 0</div>
+    <div id="pilar"><button class="pil" data-v="-1">◀</button><button class="pil" data-v="1">▶</button></div>
+  </div>
+  <button id="tuta">TUTA!</button>
+  <div id="verktyg">
+    <button id="rakt">↕ Rakt fram</button>
+    <button id="byt">⇄ Byt håll</button>
+    <button id="lage">Knappar</button>
+  </div>
+  <div id="info">Luta mobilen för att svänga</div>
+</section>
+
+<section id="fel" class="vy">
+  <h1>Hoppsan!</h1>
+  <p id="felText"></p>
+  <button id="igen" class="stor-knapp">Försök igen</button>
+</section>
+
+<script src="lib/peerjs.min.js"></script>
+<script src="kontroll.js"></script>
+</body>
+</html>
